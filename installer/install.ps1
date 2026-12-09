@@ -89,7 +89,7 @@ function Unzip($zip, $dest) {
 }
 
 # A GitHub repository at an exact commit, without git.
-function GitHubAt($repo, $rev, $dest) {
+function GitHubAt($repo, $rev, $dest, [switch]$Replace) {
   $stamp = Join-Path $dest ".openjutsu-rev"
   if ((Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq $rev)) { Note "ok   $repo"; return }
   $zip = Join-Path $Downloads (($repo -replace "/", "_") + "-$rev.zip")
@@ -99,8 +99,12 @@ function GitHubAt($repo, $rev, $dest) {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   Unzip $zip $tmp
   $inner = Get-ChildItem $tmp -Directory | Select-Object -First 1
-  if (Test-Path $dest) {
-    # Update in place: new files over old ones, keeping what the user added (models, outputs, settings).
+  if ((Test-Path $dest) -and $Replace) {
+    # A custom-node pack holds no user data: swap the whole folder, so files the new revision dropped go too.
+    Remove-Item -Recurse -Force $dest
+    Move-Item $inner.FullName $dest
+  } elseif (Test-Path $dest) {
+    # ComfyUI itself: new files over old ones, keeping what the user added (models, outputs, settings).
     Robo $inner.FullName $dest
   } else {
     Move-Item $inner.FullName $dest
@@ -159,7 +163,7 @@ Note (& $py --version)
 # ---------------------------------------------------------------- ComfyUI and packs
 Step "ComfyUI $($M.comfyui.tag) and its custom nodes"
 GitHubAt $M.comfyui.repo $M.comfyui.rev $Comfy
-foreach ($p in $M.packs) { GitHubAt $p.repo $p.rev (Join-Path $Comfy "custom_nodes\$($p.folder)") }
+foreach ($p in $M.packs) { GitHubAt $p.repo $p.rev (Join-Path $Comfy "custom_nodes\$($p.folder)") -Replace }
 
 # ---------------------------------------------------------------- Python packages
 Step "Python packages (PyTorch CUDA 13.0, ComfyUI, packs, comfy-api-proxy)"
@@ -255,7 +259,11 @@ if (-not $NoShortcut) {
   } catch { Warn "Could not create the desktop shortcut: $_" }
 }
 Remove-Item -Recurse -Force (Join-Path $Downloads "unpack") -ErrorAction SilentlyContinue
-& $uv cache clean 2>$null | Out-Null  # the wheels are installed; the cache is only a second copy
+# The wheels are installed; the cache is only a second copy. uv reports on stderr, which Windows PowerShell 5.1
+# turns into a terminating error under $ErrorActionPreference = "Stop", so this one runs with errors not stopping.
+$ErrorActionPreference = "Continue"
+& $uv cache clean *> $null
+$ErrorActionPreference = "Stop"
 
 Write-Host ""
 Write-Host "OpenJutsuUpgrade is installed in $Root" -ForegroundColor Green

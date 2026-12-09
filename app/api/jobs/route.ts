@@ -1,6 +1,7 @@
 import { apiAccess, HttpError, IMAGE_SIGNATURE, readFormData, StoredFile, VIDEO_SIGNATURE } from "../../../lib/http.ts";
 import { NextResponse } from "next/server";
 import { checkIdentity } from "../../../lib/identity.ts";
+import { withAudioTrack } from "../../../lib/media.ts";
 import { DEFAULT_HEAD_TARGET, HEAD_MARGINS, type HeadMargin, type HeadSettings } from "../../../lib/head.ts";
 import { listModels, type Views, submitAdvanced, submitHead, submitColor, submitFace, submitFit, submitMask, submitMontage, submitObject, submitPeople, submitSimple } from "../../../lib/comfy.ts";
 import { TRACKS_FILE, type Label } from "../../../lib/montage.ts";
@@ -264,7 +265,7 @@ async function submitForm(form: FormData) {
   let submit: () => ReturnType<typeof submitSimple>;
   try {
     const mode = form.get("mode");
-    const video = parseVideo(form);
+    const video = await withAudioTrack(parseVideo(form));
     const section = parseSection(form);
     if (mode === "mask") {
       const { hatFix, margin, target } = parseMask(form);

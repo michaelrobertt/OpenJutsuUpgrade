@@ -27,12 +27,17 @@
   {
    "folder": "ComfyUI-H3-FaceRefine",
    "repo": "Carasibana/ComfyUI-H3-FaceRefine",
-   "rev": "d8521d14fe0d721d80cd9417fff5a559cbc21aba"
+   "rev": "79a97ce5ee4b393ce26313bd1280b706fe8b4f2c"
   },
   {
    "folder": "ComfyUI-Impact-Pack",
    "repo": "ltdrdata/ComfyUI-Impact-Pack",
    "rev": "ae36fec6354d32a4d609e7b4c632646f0104ca2b"
+  },
+  {
+   "folder": "ComfyUI-Impact-Subpack",
+   "repo": "ltdrdata/ComfyUI-Impact-Subpack",
+   "rev": "b4bf952cde06df01eb3deff27d6dc6a9fc9d464a"
   },
   {
    "folder": "ComfyUI-KJNodes",
