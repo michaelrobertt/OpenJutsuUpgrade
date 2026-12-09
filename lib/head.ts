@@ -112,18 +112,19 @@ export function pruneHead(source: ApiGraph, settings: HeadSettings, identity: Id
   ref.prompt = ["head_prompt", 0];
   graph[id("Clip prompt (what H3 gets)")].inputs.source = ["head_prompt", 0];
 
-  // The source clip, frame-aligned with the target, after the clip context so clips 2+ keep it.
+  // The source clip as a frame-aligned guide, so the new head follows the original's turns, expressions and mouth.
+  // It goes in before Apply Clip Context, as the Context Loop expects guides: the first clip keeps it, and on every
+  // later clip the loop drops it because it starts inside the frames carried over from the clip before. Tested: kept
+  // on later clips (at frame 0, or after the carried-over frames), it pulled them back to the original person
+  // (ArcFace vs the new head fell from 0.47 in clip 1 to 0.02 in clip 2). Later clips follow the swapped frames they
+  // inherit, the reference pictures and the soundtrack instead.
   const context = id("Apply Clip Context");
-  // The guide starts after the frames carried over from the previous clip (Apply Clip Context output 1: 0 on the
-  // first clip, the overlap after it). Anchored at frame 0 it would replace that already-swapped prefix with the
-  // original footage, and the original head would carry on through the rest of the clip.
-  graph.head_guide_frames = { class_type: "ImageFromBatch", inputs: {
-    image: [id("Source clip (frames + audio)"), 0], batch_index: [context, 1], length: 4096,
-  }, _meta: { title: "Source frames after the carried-over prefix" } };
+  const contextInputs = graph[context].inputs;
   graph.head_guide = { class_type: "MiniMaxH3AddGuide", inputs: {
-    positive: [context, 0], latent: [context, 3], vae: [id("Video VAE"), 0], image: ["head_guide_frames", 0], frame_idx: [context, 1],
-  }, _meta: { title: "Head swap guide (this clip's source after the prefix)" } };
-  graph[id("Guider")].inputs.conditioning = ["head_guide", 0];
+    positive: contextInputs.conditioning, latent: contextInputs.latent, vae: [id("Video VAE"), 0],
+    image: [id("Source clip (frames + audio)"), 0], frame_idx: 0,
+  }, _meta: { title: "Head swap guide (source clip, first clip only)" } };
+  contextInputs.conditioning = ["head_guide", 0];
 
   if (settings.pasteBack) {
     const current = id("Current Clip"), decode = id("Decode Video"), trim = id("Trim Overlap");

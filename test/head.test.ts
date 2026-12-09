@@ -26,13 +26,14 @@ test("head swap: guide after the clip context, no grey reference, head mask with
   const id = (t: string) => nodeByTitle(graph, t);
   const guide = graph.head_guide;
   assert.equal(guide.class_type, "MiniMaxH3AddGuide");
-  assert.deepEqual(guide.inputs.positive, [id("Apply Clip Context"), 0]);
-  // Later clips carry a swapped prefix over: the guide must start after it, never at frame 0.
-  assert.deepEqual(guide.inputs.frame_idx, [id("Apply Clip Context"), 1]);
-  assert.deepEqual(guide.inputs.image, ["head_guide_frames", 0]);
-  assert.deepEqual(graph.head_guide_frames.inputs.image, [id("Source clip (frames + audio)"), 0]);
-  assert.deepEqual(graph.head_guide_frames.inputs.batch_index, [id("Apply Clip Context"), 1]);
-  assert.deepEqual(graph[id("Guider")].inputs.conditioning, ["head_guide", 0]);
+  // Before Apply Clip Context, at frame 0: the Context Loop keeps it on clip 1 and drops it on later clips, whose
+  // first frames are carried over from the clip before (kept there, it pulled clip 2 back to the original person).
+  assert.deepEqual(guide.inputs.positive, [id("Reference Conditioning"), 0]);
+  assert.deepEqual(guide.inputs.latent, [id("Masked target"), 0]);
+  assert.deepEqual(guide.inputs.image, [id("Source clip (frames + audio)"), 0]);
+  assert.equal(guide.inputs.frame_idx, 0);
+  assert.deepEqual(graph[id("Apply Clip Context")].inputs.conditioning, ["head_guide", 0]);
+  assert.deepEqual(graph[id("Guider")].inputs.conditioning, [id("Apply Clip Context"), 0]);
   const ref = graph[id("Reference Conditioning")].inputs;
   assert.equal(ref["ref_videos.ref_video_0"], undefined);
   assert.equal(ref["ref_video_audios.ref_video_audio_0"], undefined);
