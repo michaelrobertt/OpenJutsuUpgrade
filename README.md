@@ -13,9 +13,9 @@ An improved version of [Openjutsu](https://github.com/D3voz/openjutsu) by D3voz 
 
 | Situation | Do this |
 | --- | --- |
-| New PC, with internet | Download `OpenJutsuUpgrade-Setup.bat` from [Releases](../../releases/latest) and double-click it. Optional: give an install folder as the first argument (default `C:OpenJutsuUpgrade`). |
-| From a clone of this repo | `installerInstall from this folder.bat` |
-| PC without internet | On a PC with the install, run `powershell -ExecutionPolicy Bypass -File installeruild-offline.ps1`, copy the `OpenJutsuUpgrade-Offline` folder over, run its `.exe`, then `Start OpenJutsuUpgrade.bat`. |
+| New PC, with internet | Download `OpenJutsuUpgrade-Setup.bat` from [Releases](../../releases/latest) and double-click it. Optional: give an install folder as the first argument (default `C:\OpenJutsuUpgrade`). |
+| From a clone of this repo | `installer\Install from this folder.bat` |
+| PC without internet | On a PC with the install, run `powershell -ExecutionPolicy Bypass -File installer\build-offline.ps1`, copy the `OpenJutsuUpgrade-Offline` folder over, run its `.exe`, then `Start OpenJutsuUpgrade.bat`. |
 | Bigger GPU (24 GB+) | Add the INT8 base model: `install.ps1 -Models core,fixfaces,int8` |
 
 Start it with the **OpenJutsuUpgrade** desktop shortcut (or `Start OpenJutsuUpgrade.bat` in the install folder). It starts ComfyUI, comfy-api-proxy and the app, then opens <http://127.0.0.1:3000>.
