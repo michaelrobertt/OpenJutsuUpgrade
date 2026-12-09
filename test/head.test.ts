@@ -27,8 +27,11 @@ test("head swap: guide after the clip context, no grey reference, head mask with
   const guide = graph.head_guide;
   assert.equal(guide.class_type, "MiniMaxH3AddGuide");
   assert.deepEqual(guide.inputs.positive, [id("Apply Clip Context"), 0]);
-  assert.deepEqual(guide.inputs.image, [id("Source clip (frames + audio)"), 0]);
-  assert.equal(guide.inputs.frame_idx, 0);
+  // Later clips carry a swapped prefix over: the guide must start after it, never at frame 0.
+  assert.deepEqual(guide.inputs.frame_idx, [id("Apply Clip Context"), 1]);
+  assert.deepEqual(guide.inputs.image, ["head_guide_frames", 0]);
+  assert.deepEqual(graph.head_guide_frames.inputs.image, [id("Source clip (frames + audio)"), 0]);
+  assert.deepEqual(graph.head_guide_frames.inputs.batch_index, [id("Apply Clip Context"), 1]);
   assert.deepEqual(graph[id("Guider")].inputs.conditioning, ["head_guide", 0]);
   const ref = graph[id("Reference Conditioning")].inputs;
   assert.equal(ref["ref_videos.ref_video_0"], undefined);

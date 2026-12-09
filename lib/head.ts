@@ -114,9 +114,15 @@ export function pruneHead(source: ApiGraph, settings: HeadSettings, identity: Id
 
   // The source clip, frame-aligned with the target, after the clip context so clips 2+ keep it.
   const context = id("Apply Clip Context");
+  // The guide starts after the frames carried over from the previous clip (Apply Clip Context output 1: 0 on the
+  // first clip, the overlap after it). Anchored at frame 0 it would replace that already-swapped prefix with the
+  // original footage, and the original head would carry on through the rest of the clip.
+  graph.head_guide_frames = { class_type: "ImageFromBatch", inputs: {
+    image: [id("Source clip (frames + audio)"), 0], batch_index: [context, 1], length: 4096,
+  }, _meta: { title: "Source frames after the carried-over prefix" } };
   graph.head_guide = { class_type: "MiniMaxH3AddGuide", inputs: {
-    positive: [context, 0], latent: [context, 3], vae: [id("Video VAE"), 0], image: [id("Source clip (frames + audio)"), 0], frame_idx: 0,
-  }, _meta: { title: "Head swap guide (this clip's source, frame 0)" } };
+    positive: [context, 0], latent: [context, 3], vae: [id("Video VAE"), 0], image: ["head_guide_frames", 0], frame_idx: [context, 1],
+  }, _meta: { title: "Head swap guide (this clip's source after the prefix)" } };
   graph[id("Guider")].inputs.conditioning = ["head_guide", 0];
 
   if (settings.pasteBack) {
