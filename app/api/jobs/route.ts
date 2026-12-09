@@ -1,6 +1,8 @@
 import { apiAccess, HttpError, IMAGE_SIGNATURE, readFormData, StoredFile, VIDEO_SIGNATURE } from "../../../lib/http.ts";
 import { NextResponse } from "next/server";
-import { listModels, submitAdvanced, submitColor, submitFace, submitFit, submitMask, submitMontage, submitObject, submitPeople, submitSimple } from "../../../lib/comfy.ts";
+import { checkIdentity } from "../../../lib/identity.ts";
+import { DEFAULT_HEAD_TARGET, HEAD_MARGINS, type HeadMargin, type HeadSettings } from "../../../lib/head.ts";
+import { listModels, type Views, submitAdvanced, submitHead, submitColor, submitFace, submitFit, submitMask, submitMontage, submitObject, submitPeople, submitSimple } from "../../../lib/comfy.ts";
 import { TRACKS_FILE, type Label } from "../../../lib/montage.ts";
 import { DEFAULT_TONE, DETAIL, TONE_MODES, TONE_RANGES, type ColorSettings, type ToneMode, type ToneSettings, type ToneValue } from "../../../lib/color.ts";
 import { CHUNK_SECONDS, FACE_STYLES, type FaceSettings, type FaceStyle } from "../../../lib/face.ts";
@@ -43,6 +45,15 @@ function parsePicture(picture: FormDataEntryValue | null) {
   if (!(picture instanceof StoredFile) || picture.size === 0) throw new Error("Add a character photo.");
   if (!picture.type.startsWith("image/")) throw new Error("The character photo must be an image.");
   return picture;
+}
+
+// picture_view_<k>: more photos of character k (1-based); close_up: add a face close-up from each main photo.
+function parseViews(form: FormData, characters: number, closeUp = form.get("close_up") === "true"): Views {
+  const views = Array.from({ length: characters }, (_, k) => form.getAll(`picture_view_${k + 1}`).map(parsePicture));
+  if ([...form.keys()].some((key) => /^picture_view_(d+)$/.test(key) && Number(key.slice(13)) > characters)) throw new Error("Extra photos must belong to a character.");
+  while (views.length && !views.at(-1)!.length) views.pop();
+  checkIdentity(characters, { extras: views.map((v) => v.length), closeUp });
+  return { views, closeUp };
 }
 
 function parseResolution(form: FormData): Resolution {
@@ -123,6 +134,17 @@ function parseModel(form: FormData, available: ModelFiles): ModelSettings {
   }
   checkAcceleration(selected);
   return selected;
+}
+
+function parseHead(form: FormData) {
+  const picture = parsePicture(form.get("picture"));
+  const margin = String(form.get("margin") ?? "normal");
+  if (!Object.hasOwn(HEAD_MARGINS, margin)) throw new Error("Choose a supported head mask margin.");
+  const target = String(form.get("target") ?? "").replace(/s+/g, " ").trim().slice(0, 60) || DEFAULT_HEAD_TARGET;
+  const { resolution, seed, clipSeconds } = parseRun(form);
+  const settings: HeadSettings = { resolution, seed, clipSeconds, margin: margin as HeadMargin, target,
+    longHair: form.get("long_hair") !== "false", pasteBack: form.get("paste_back") !== "false" };
+  return { picture, settings };
 }
 
 function parseFace(form: FormData) {
@@ -262,20 +284,28 @@ async function submitForm(form: FormData) {
       submit = () => submitMontage(video, section, pictures, settings, review, model);
     } else if (mode === "simple") {
       const { picture, settings } = parseSimple(form);
+      const views = parseViews(form, 1);
       const model = parseModel(form, await listModels());
-      submit = () => submitSimple(video, section, picture, settings, model);
+      submit = () => submitSimple(video, section, picture, settings, model, views);
     } else if (mode === "advanced") {
       const { pictures, maxQuality, settings } = parseAdvanced(form);
+      const views = maxQuality ? { views: [], closeUp: false } : parseViews(form, pictures.length);
       const model = parseModel(form, await listModels());
-      submit = () => submitAdvanced(video, section, pictures, settings, maxQuality, model);
+      submit = () => submitAdvanced(video, section, pictures, settings, maxQuality, model, views);
     } else if (mode === "object") {
       const { picture, settings } = parseObject(form);
       const model = parseModel(form, await listModels());
       submit = () => submitObject(video, section, picture, settings, model);
+    } else if (mode === "head") {
+      const { picture, settings } = parseHead(form);
+      const views = parseViews(form, 1);
+      const model = parseModel(form, await listModels());
+      submit = () => submitHead(video, section, picture, settings, model, views);
     } else if (mode === "face") {
       const { picture, settings } = parseFace(form);
+      const views = parseViews(form, 1, false);
       const model = parseModel(form, await listModels());
-      submit = () => submitFace(video, section, picture, settings, model);
+      submit = () => submitFace(video, section, picture, settings, model, views);
     } else if (mode === "color") {
       const settings = parseColor(form);
       submit = () => submitColor(video, section, settings);

@@ -11,6 +11,20 @@ import { OBJECT_PICTURE, OBJECT_VIDEO, pruneFit, pruneObject, type ObjectSetting
 import { FACE_PICTURE, FACE_VIDEO, pruneFace, type FaceSettings } from "./face.ts";
 import { COLOR_VIDEO, pruneColor, type ColorSettings } from "./color.ts";
 import { PEOPLE_NODES, peopleRoles, pruneMontage, type Review } from "./montage.ts";
+import { applyIdentity, identityKey, type IdentityWorkflow } from "./identity.ts";
+import { HEAD_PICTURE, HEAD_VIDEO, pruneHead, withHeadLora, type HeadSettings } from "./head.ts";
+
+// More photos of each character, and whether to add a face close-up from each main photo (lib/identity.ts).
+export type Views = { views: StoredFile[][]; closeUp: boolean };
+export const NO_VIEWS: Views = { views: [], closeUp: false };
+
+async function bindIdentity(comfy: Comfy, graph: ApiGraph, kind: IdentityWorkflow, characters: number, identity: Views) {
+  const extras = identity.views.map((list) => list.length);
+  const files = identity.views.flat();
+  const key = identityKey(await Promise.all(files.map(async (f) => ({ bytes: await readFile(f.path) }))), identity.closeUp);
+  const loads = applyIdentity(graph, kind, characters, { extras, closeUp: identity.closeUp }, key);
+  return (bound: Workflow) => loads.forEach((ids, k) => ids.forEach((id, j) => bound.setInput(id, "image", upload(comfy, identity.views[k][j]))));
+}
 
 export type PublicJob = {
   id: string;
@@ -44,11 +58,14 @@ export function rawJobEvents(job: Job, signal: AbortSignal) {
   return low().getJobEvents(job.urls.events || job.id, { signal });
 }
 
-export const JOB_KINDS = ["simple", "mask", "advanced", "advanced_maxq", "object", "fit", "face", "color", "people", "montage"] as const;
+export const JOB_KINDS = ["simple", "mask", "advanced", "advanced_maxq", "object", "head", "fit", "face", "color", "people", "montage"] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
+// Head swap is built from the Object swap export (lib/head.ts); every other kind has its own.
+export const workflowFile = (kind: JobKind) => kind === "head" ? "object" : kind;
+
 export async function loadGraph(kind: JobKind): Promise<ApiGraph> {
-  const graph: ApiGraph = JSON.parse(await readFile(join(process.cwd(), "workflows", `${kind}.api.json`), "utf8"));
+  const graph: ApiGraph = JSON.parse(await readFile(join(process.cwd(), "workflows", `${workflowFile(kind)}.api.json`), "utf8"));
   silenceWhenSoundless(graph);
   return graph;
 }
@@ -76,6 +93,7 @@ function jobErrorMessage(error: unknown) {
     : typeof error === "string" ? error : "";
   const missingNode = message.match(/Node ['"]([^'"]+)['"] not found/i)?.[1];
   if (missingNode) return `ComfyUI is missing the "${missingNode}" node. Install the custom nodes listed in the README and restart ComfyUI.`;
+  if (/No face detected/i.test(message)) return "No face was found in a character photo for the face close-up or head reference. Use a photo where the face is visible, or turn off Face close-up.";
   return message || "ComfyUI could not run this workflow. Check the ComfyUI console.";
 }
 
@@ -151,23 +169,28 @@ async function submit(comfy: Comfy, workflow: Workflow) {
   }
 }
 
-export async function submitSimple(video: StoredFile, section: Section, picture: StoredFile, settings: SimpleSettings, model: ModelSettings) {
+export async function submitSimple(video: StoredFile, section: Section, picture: StoredFile, settings: SimpleSettings, model: ModelSettings, identity: Views = NO_VIEWS) {
   const comfy = client();
   const graph = pruneSimple(await loadGraph("simple"), settings);
   applyModel(graph, model);
   setSection(graph, NODES.video, section);
+  const bindViews = await bindIdentity(comfy, graph, "simple", 1, identity);
   const workflow = comfy.workflows.fromJson(graph);
+  bindViews(workflow);
   workflow.setInput(NODES.video, "video", upload(comfy, video));
   workflow.setInput(NODES.picture, "image", upload(comfy, picture));
   return submit(comfy, workflow);
 }
 
-export async function submitAdvanced(video: StoredFile, section: Section, pictures: StoredFile[], settings: AdvancedSettings, maxQuality: boolean, model: ModelSettings) {
+export async function submitAdvanced(video: StoredFile, section: Section, pictures: StoredFile[], settings: AdvancedSettings, maxQuality: boolean, model: ModelSettings, identity: Views = NO_VIEWS) {
   const comfy = client();
   const graph = pruneAdvanced(await loadGraph(maxQuality ? "advanced_maxq" : "advanced"), pictures.length, settings);
   applyModel(graph, model);
   setSection(graph, nodeByTitle(graph, VIDEO), section);
+  // One pass per person shows each pass only its own photo, so extra photos go to Standard only.
+  const bindViews = await bindIdentity(comfy, graph, "advanced", pictures.length, maxQuality ? NO_VIEWS : identity);
   const workflow = comfy.workflows.fromJson(graph);
+  bindViews(workflow);
   workflow.setInput(nodeByTitle(graph, VIDEO), "video", upload(comfy, video));
   for (const [i, picture] of pictures.entries()) workflow.setInput(nodeByTitle(graph, `Picture ${i + 1}`), "image", upload(comfy, picture));
   return submit(comfy, workflow);
@@ -184,6 +207,20 @@ export async function submitObject(video: StoredFile, section: Section, picture:
   return submit(comfy, workflow);
 }
 
+export async function submitHead(video: StoredFile, section: Section, picture: StoredFile, settings: HeadSettings, model: ModelSettings, identity: Views) {
+  const comfy = client();
+  const extras = identity.views.map((list) => list.length);
+  const key = identityKey(await Promise.all(identity.views.flat().map(async (f) => ({ bytes: await readFile(f.path) }))), identity.closeUp);
+  const { graph, views } = pruneHead(await loadGraph("head"), settings, { extras: extras.length ? extras : [0], closeUp: identity.closeUp }, key);
+  applyModel(graph, withHeadLora(model));
+  setSection(graph, nodeByTitle(graph, HEAD_VIDEO), section);
+  const workflow = comfy.workflows.fromJson(graph);
+  workflow.setInput(nodeByTitle(graph, HEAD_VIDEO), "video", upload(comfy, video));
+  workflow.setInput(nodeByTitle(graph, HEAD_PICTURE), "image", upload(comfy, picture));
+  views.forEach((id, j) => workflow.setInput(id, "image", upload(comfy, identity.views[0][j])));
+  return submit(comfy, workflow);
+}
+
 export async function submitFit(video: StoredFile, section: Section, placement: PlacementKeyframe[], resolution: Resolution, action = "") {
   const comfy = client();
   const graph = pruneFit(await loadGraph("fit"), placement, action);
@@ -194,12 +231,14 @@ export async function submitFit(video: StoredFile, section: Section, placement: 
   return submit(comfy, workflow);
 }
 
-export async function submitFace(video: StoredFile, section: Section, picture: StoredFile, settings: FaceSettings, model: ModelSettings) {
+export async function submitFace(video: StoredFile, section: Section, picture: StoredFile, settings: FaceSettings, model: ModelSettings, identity: Views = NO_VIEWS) {
   const comfy = client();
   const graph = pruneFace(await loadGraph("face"), settings);
   applyModel(graph, model);
   setSection(graph, nodeByTitle(graph, FACE_VIDEO), section);
+  const bindViews = await bindIdentity(comfy, graph, "face", 1, { ...identity, closeUp: false });
   const workflow = comfy.workflows.fromJson(graph);
+  bindViews(workflow);
   workflow.setInput(nodeByTitle(graph, FACE_VIDEO), "video", upload(comfy, video));
   workflow.setInput(nodeByTitle(graph, FACE_PICTURE), "image", upload(comfy, picture));
   return submit(comfy, workflow);

@@ -36,7 +36,7 @@ small { color: var(--muted); font-size: 0.82em; }
 h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
 .top p { margin: 0; color: var(--muted); }
 
-.modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.modes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
 .mode {
   text-align: left; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line);
   background: var(--panel); display: grid; gap: 2px; align-content: start;
@@ -252,3 +252,21 @@ input[type="range"] { accent-color: var(--accent); width: 220px; max-width: 100%
   .welcome-actions > .row { width: 100%; }
   .welcome-actions button { flex: 1; }
 }
+
+/* Character from a video: pick frames to use as pictures. */
+.frame-picker { grid-column: 1 / -1; display: grid; gap: 10px; padding: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; }
+.frame-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.frame-grid button { position: relative; padding: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; background: var(--panel-2); }
+.frame-grid button.on { border-color: var(--accent); }
+.frame-grid img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; display: block; }
+.frame-time { position: absolute; left: 6px; bottom: 8px; font-size: 0.72em; background: #000a; padding: 1px 6px; border-radius: 6px; }
+.frame-score { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); opacity: 0.8; }
+.frame-grid b { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-size: 0.8em; }
+.character .badge { position: absolute; top: 8px; left: 8px; font-size: 0.72em; padding: 2px 8px; border-radius: 99px; background: #000a; }
+@media (max-width: 640px) { .frame-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.views { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 8px 10px 0; }
+.view { position: relative; border-radius: 8px; overflow: hidden; }
+.view img, .character .view img { aspect-ratio: 1; object-fit: cover; width: 100%; display: block; }
+.view .remove { top: 4px; right: 4px; width: 20px; height: 20px; font-size: 13px; }
+.drop.view-add { aspect-ratio: 1; padding: 4px; border-radius: 8px; gap: 0; }
+.drop.view-add strong { font-size: 20px; font-weight: 300; }

@@ -23,6 +23,18 @@ export const DEFAULT_MODEL = {
   audioVae: "minimax_h3_audio_vae_fp32.safetensors",
   acceleration: "none",
 } satisfies ModelSettings;
+// The base model the app uses when its default is not installed: the INT4 pruned file, which fits 12 GB cards.
+export const FALLBACK_MODELS = ["minimax_h3_ref2va_pruned_int4_convrot.safetensors", "minimax_h3_ref2va_pruned_int8_convrot.safetensors"];
+const base = (name: string) => name.replaceAll("\\", "/").split("/").at(-1)!;
+// The installed file to use for a choice that is not installed (it may sit in a subfolder), or the choice itself.
+export function installedModel(choice: string, installed: string[]) {
+  if (installed.includes(choice)) return choice;
+  for (const wanted of [choice, ...FALLBACK_MODELS]) {
+    const hit = installed.find((name) => base(name) === base(wanted));
+    if (hit) return hit;
+  }
+  return choice;
+}
 export const MAX_LORAS = 4;
 export const STEPS = { min: 1, max: 100 };
 export const STRENGTH = { min: -4, max: 4 };

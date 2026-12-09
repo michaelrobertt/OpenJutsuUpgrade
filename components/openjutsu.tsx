@@ -7,19 +7,27 @@ import type { NodeInfo } from "../lib/progress.ts";
 import { clipCount, clipStarts } from "../lib/clips.ts";
 import { CLIP_SECONDS, DEFAULT_TARGET, MARGINS, MAX_SEED, MIN_SECTION_SECONDS, MOTION_SIZES, PLACES, placeStart, RESOLUTIONS, CUSTOM_SIZE, canvasSize, timecode, type Margin, type MotionSize, type Resolution, type Section, type Size } from "../lib/simple.ts";
 import { MAX_CHARACTERS } from "../lib/advanced.ts";
-import { ACCELERATIONS, DEFAULT_DESCRIBER, DEFAULT_MODEL, hasSpeedLora, isSpeedLora, MAX_LORAS, STEPS, STRENGTH, type Acceleration, type Lora, type ModelFiles } from "../lib/model.ts";
+import { MAX_REFERENCES, MAX_VIEWS, referenceCount } from "../lib/identity.ts";
+import { ACCELERATIONS, DEFAULT_DESCRIBER, DEFAULT_MODEL, installedModel, hasSpeedLora, isSpeedLora, MAX_LORAS, STEPS, STRENGTH, type Acceleration, type Lora, type ModelFiles } from "../lib/model.ts";
 import type { EditMode, FitSummary, PaintKeyframe, PlacementKeyframe } from "../lib/object.ts";
 import { Welcome } from "./welcome.tsx";
 import { ObjectPlacement } from "./object-placement.tsx";
 import { FromPicture } from "./from-picture.tsx";
+import { FramePicker } from "./frame-picker.tsx";
+import { isImageFile, isVideoFile } from "../lib/frames.ts";
 import { CHUNK_SECONDS, FACE_STYLES, faceChunkCount, type FaceStyle } from "../lib/face.ts";
 import { DEFAULT_PRESET, DEFAULT_TONE, DETAIL, TONE_MODES, TONE_RANGES, toneFromPreset, type ToneSettings, type ToneValue } from "../lib/color.ts";
 import { appearances, renderLabels, type Appearance, type Kept, type Label, type People, type Review } from "../lib/montage.ts";
 
-type Character = { file: File; url: string; role: string };
-type Mode = "simple" | "advanced" | "object" | "post";
+// source: the video a picture was taken from, when it came from one
+type Photo = { file: File; url: string; source?: string };
+// views: more photos of the same person, sent as extra identity references (lib/identity.ts)
+type Character = Photo & { role: string; views: Photo[] };
+// A video dropped where a picture goes: frames are picked from it first.
+type FramePick = { file: File; count: number; target: "characters" | "look" | "views"; index?: number };
+type Mode = "simple" | "advanced" | "head" | "object" | "post";
 type Post = "face" | "color";
-type Kind = "simple" | "mask" | "advanced" | "advanced_maxq" | "object" | "fit" | "face" | "color" | "people" | "montage";
+type Kind = "simple" | "mask" | "advanced" | "advanced_maxq" | "object" | "head" | "fit" | "face" | "color" | "people" | "montage";
 type TonePreset = { name: string; settings: Record<string, unknown> };
 // frames: the video, part and crop SAM saw
 type Run = { id: string; kind: Kind; margin: Margin; clips: number; clipSeconds: number; startedAt: number; frames: string };
@@ -35,7 +43,7 @@ const HISTORY_KEY = "openjutsu.history";
 const HISTORY_LENGTH = 20;
 
 const KIND_LABELS: Record<Kind, string> = {
-  simple: "Person swap", mask: "Mask check", advanced: "Advanced swap", advanced_maxq: "Advanced swap", object: "Object swap", fit: "Fit check",
+  simple: "Person swap", mask: "Mask check", advanced: "Advanced swap", advanced_maxq: "Advanced swap", object: "Object swap", head: "Head swap", fit: "Fit check",
   face: "Fix faces", color: "Fix colours", people: "Find people", montage: "Montage",
 };
 const STATUS_LABELS: Record<string, string> = { succeeded: "Done", failed: "Failed", canceled: "Canceled", expired: "Expired" };
@@ -43,6 +51,7 @@ const STATUS_LABELS: Record<string, string> = { succeeded: "Done", failed: "Fail
 const MODES = [
   { id: "simple", title: "Simple motion transfer", text: "Swap the main person in a video for your character.", ready: true },
   { id: "advanced", title: "Advanced motion transfer", text: "Several people, pick who becomes who.", ready: true },
+  { id: "head", title: "Total head swap", text: "Replace only the head and hair. Body, clothes, hands and scene stay.", ready: true },
   { id: "object", title: "Object swap", text: "Change hair, clothes, a prop or the background, or remove something.", ready: true },
   { id: "post", title: "Post-processing", text: "Fix the faces or the colours of a finished video.", ready: true },
 ] as const;
@@ -91,7 +100,7 @@ function readHistory(): PastRun[] {
 }
 
 type Settings = {
-  mode: Mode; maxQuality: boolean; montage: boolean; resolution: Resolution; customSize: Size; hatFix: boolean; noLipSync: boolean;
+  mode: Mode; maxQuality: boolean; montage: boolean; resolution: Resolution; customSize: Size; hatFix: boolean; noLipSync: boolean; closeUp: boolean; longHair: boolean; pasteBack: boolean;
   margin: Margin; target: string; editMode: EditTab; editTarget: string; biggestOnly: boolean; keepOutline: boolean; post: Post;
   detailOn: boolean; detail: number; toneOn: boolean; tone: ToneSettings; tonePreset: string; faceStyle: FaceStyle;
   chunkSeconds: number; seed: number; clipSeconds: number; motion: MotionSize; steps: number; model: string; loras: Lora[];
@@ -108,7 +117,7 @@ const isSize = (value: unknown) => !!value && typeof value === "object" && [(val
 const SETTING_CHECKS: Record<keyof Settings, (value: unknown) => boolean> = {
   mode: oneOf(MODES.map((m) => m.id)), maxQuality: isBoolean, montage: isBoolean,
   resolution: (value) => oneOf(RESOLUTIONS)(value) || isSize(value), customSize: isSize,
-  hatFix: isBoolean, noLipSync: isBoolean, margin: oneOf(Object.keys(MARGINS)), target: isString,
+  hatFix: isBoolean, noLipSync: isBoolean, closeUp: isBoolean, longHair: isBoolean, pasteBack: isBoolean, margin: oneOf(Object.keys(MARGINS)), target: isString,
   editMode: oneOf(EDITS.map((e) => e.id)), editTarget: isString, biggestOnly: isBoolean, keepOutline: isBoolean,
   post: oneOf(POSTS.map((p) => p.id)), detailOn: isBoolean, detail: inRange(DETAIL), toneOn: isBoolean,
   tone: (value) => !!value && typeof value === "object" && oneOf(TONE_MODES)((value as ToneSettings).mode)
@@ -129,10 +138,13 @@ function readSettings(defaults: Settings): Settings {
   }
 }
 
-function droppedFiles(event: DragEvent, kind: "video" | "image") {
+function droppedFiles(event: DragEvent, kinds: ("video" | "image")[]) {
   event.preventDefault();
-  return [...event.dataTransfer.files].filter((file) => file.type.startsWith(`${kind}/`) || (kind === "video" && /\.(mkv|mov|avi)$/i.test(file.name)));
+  return [...event.dataTransfer.files].filter((file) => (kinds.includes("image") && isImageFile(file)) || (kinds.includes("video") && isVideoFile(file)));
 }
+
+// Where a character picture goes, a video of the character works too.
+const PICTURE_OR_VIDEO = "image/*,video/*,.mkv";
 
 function elapsed(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -211,13 +223,13 @@ function DropZone({ accept, onFiles, multiple, children, className }: {
   accept: string; onFiles: (files: File[]) => void; multiple?: boolean; children: ReactNode; className?: string;
 }) {
   const [over, setOver] = useState(false);
-  const kind = accept.startsWith("video") ? "video" : "image";
+  const kinds = [...(accept.includes("image") ? ["image" as const] : []), ...(accept.includes("video") ? ["video" as const] : [])];
   return (
     <label
       className={`drop ${over ? "over" : ""} ${className ?? ""}`}
       onDragOver={(event) => { event.preventDefault(); setOver(true); }}
       onDragLeave={() => setOver(false)}
-      onDrop={(event) => { setOver(false); onFiles(droppedFiles(event, kind)); }}
+      onDrop={(event) => { setOver(false); onFiles(droppedFiles(event, kinds)); }}
     >
       <input type="file" accept={accept} multiple={multiple} hidden onChange={(event) => { onFiles([...(event.target.files ?? [])]); event.target.value = ""; }} />
       {children}
@@ -236,6 +248,9 @@ export function Openjutsu() {
   const [resolution, setResolution] = useState<Resolution>("736p");
   const [customSize, setCustomSize] = useState<Size>({ width: 1248, height: 736 });
   const [hatFix, setHatFix] = useState(false);
+  const [closeUp, setCloseUp] = useState(true);
+  const [longHair, setLongHair] = useState(true);
+  const [pasteBack, setPasteBack] = useState(true);
   const [noLipSync, setNoLipSync] = useState(false);
   const [margin, setMargin] = useState<Margin>("normal");
   const [target, setTarget] = useState(DEFAULT_TARGET);
@@ -243,7 +258,8 @@ export function Openjutsu() {
   const [editTarget, setEditTarget] = useState(EDITS[0].target);
   const [changeTo, setChangeTo] = useState("");
   const [action, setAction] = useState("");
-  const [look, setLook] = useState<{ file: File; url: string } | null>(null);
+  const [look, setLook] = useState<{ file: File; url: string; source?: string } | null>(null);
+  const [framePick, setFramePick] = useState<FramePick | null>(null);
   const [biggestOnly, setBiggestOnly] = useState(false);
   const [keepOutline, setKeepOutline] = useState(true);
   const [placement, setPlacement] = useState<PlacementKeyframe[]>([]);
@@ -297,7 +313,7 @@ export function Openjutsu() {
   }, []);
 
   const settings: Settings = {
-    mode, maxQuality, montage, resolution, customSize, hatFix, noLipSync, margin, target, editMode, editTarget, biggestOnly, keepOutline, post,
+    mode, maxQuality, montage, resolution, customSize, hatFix, noLipSync, closeUp, longHair, pasteBack, margin, target, editMode, editTarget, biggestOnly, keepOutline, post,
     detailOn, detail, toneOn, tone, tonePreset, faceStyle, chunkSeconds, seed, clipSeconds, motion, steps, model, loras,
     useLoras, describer, textEncoder, videoVae, audioVae, acceleration,
   };
@@ -306,7 +322,7 @@ export function Openjutsu() {
   useEffect(() => {
     const s = readSettings(settings);
     setMode(s.mode); setMaxQuality(s.maxQuality); setMontage(s.montage); setResolution(s.resolution); setCustomSize(s.customSize);
-    setHatFix(s.hatFix); setNoLipSync(s.noLipSync); setMargin(s.margin); setTarget(s.target); setEditMode(s.editMode); setEditTarget(s.editTarget);
+    setHatFix(s.hatFix); setNoLipSync(s.noLipSync); setCloseUp(s.closeUp); setLongHair(s.longHair); setPasteBack(s.pasteBack); setMargin(s.margin); setTarget(s.target); setEditMode(s.editMode); setEditTarget(s.editTarget);
     setBiggestOnly(s.biggestOnly); setKeepOutline(s.keepOutline); setPost(s.post); setDetailOn(s.detailOn); setDetail(s.detail); setToneOn(s.toneOn);
     setTone(s.tone); setTonePreset(s.tonePreset); setFaceStyle(s.faceStyle); setChunkSeconds(s.chunkSeconds); setSeed(s.seed);
     setClipSeconds(s.clipSeconds); setMotion(s.motion); setSteps(s.steps); setModel(s.model); setLoras(s.loras);
@@ -336,7 +352,7 @@ export function Openjutsu() {
     setHistory((list) => list.map((p) => p.id !== job.id || (p.status && job.status === "expired") ? p : { ...p, status: job.status, result: job.video?.name }));
   }, [job?.id, job?.status]);
 
-  useEffect(() => setSetup(null), [mode, post, montage, maxQuality, resolution, motion, hatFix, noLipSync, model, loras, useLoras, describer, textEncoder, videoVae, audioVae, acceleration, detailOn, toneOn, faceStyle, editMode, characters.length, !!look]);
+  useEffect(() => setSetup(null), [mode, post, montage, maxQuality, resolution, motion, hatFix, noLipSync, closeUp, longHair, pasteBack, model, loras, useLoras, describer, textEncoder, videoVae, audioVae, acceleration, detailOn, toneOn, faceStyle, editMode, characters.length, characters.map((c) => c.views.length).join(), !!look]);
 
   async function refreshModels() {
     setModelsLoading(true);
@@ -346,6 +362,7 @@ export function Openjutsu() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Could not read models from ComfyUI.");
       setFiles(result);
+      setModel((current) => installedModel(current, result.models ?? []));
     } catch (error) {
       setModelsError(error instanceof Error ? error.message : "Could not read models from ComfyUI.");
     } finally {
@@ -446,25 +463,59 @@ export function Openjutsu() {
   }
 
   // Simple mode and Fix faces use only the first character; the others are kept for switching back.
-  const single = mode === "simple" || mode === "post";
+  const single = mode === "simple" || mode === "head" || mode === "post";
   const limit = single ? 1 : MAX_CHARACTERS;
   const shown = characters.slice(0, limit);
   const character = characters[0] ?? null;
   const onePassEach = mode === "advanced" && maxQuality && shown.length === 2;
 
-  function addCharacters(files: File[]) {
+  const photo = (file: File, source?: string): Photo => ({ file, url: URL.createObjectURL(file), source });
+  // Extra photos count against H3's reference limit together with every character and close-up.
+  const extrasAllowed = !(mode === "advanced" && (maxQuality || montage)) && mode !== "object";
+  const identity = { extras: extrasAllowed ? shown.map((c) => c.views.length) : [], closeUp: closeUp && extrasAllowed && mode !== "post" };
+  const references = referenceCount(shown.length, identity);
+  const freeViews = (c: Character) => Math.max(0, Math.min(MAX_VIEWS - 1 - c.views.length, MAX_REFERENCES - references));
+
+  // With one character, several photos (or several frames of a video) are all that person: the first is the main photo,
+  // the rest go to its extra photos. With several characters each photo is a new character.
+  function addCharacters(files: File[], source?: string) {
+    const clip = files.find(isVideoFile);
+    if (clip) {
+      setFramePick({ file: clip, count: single ? MAX_VIEWS : 1, target: "characters" });
+      files = files.filter(isImageFile);
+    }
     if (!files.length) return;
-    if (single && character) {
-      URL.revokeObjectURL(character.url);
-      setCharacters([{ file: files[0], url: URL.createObjectURL(files[0]), role: character.role }, ...characters.slice(1)]);
+    if (single) {
+      const [main, ...more] = files;
+      if (character) { URL.revokeObjectURL(character.url); character.views.forEach((v) => URL.revokeObjectURL(v.url)); }
+      setCharacters([{ ...photo(main, source), role: character?.role ?? "", views: more.slice(0, MAX_VIEWS - 1).map((f) => photo(f, source)) }, ...characters.slice(1)]);
       return;
     }
-    const added = files.slice(0, limit - characters.length).map((file) => ({ file, url: URL.createObjectURL(file), role: "" }));
+    const added = files.slice(0, limit - shown.length).map((file) => ({ ...photo(file, source), role: "", views: [] }));
     setCharacters([...characters, ...added]);
+  }
+
+  function addViews(index: number, files: File[], source?: string) {
+    const c = characters[index];
+    if (!c) return;
+    const clip = files.find(isVideoFile);
+    if (clip) {
+      setFramePick({ file: clip, count: Math.max(1, freeViews(c)), target: "views", index });
+      files = files.filter(isImageFile);
+    }
+    if (!files.length) return;
+    const added = files.slice(0, Math.max(0, MAX_VIEWS - 1 - c.views.length)).map((f) => photo(f, source));
+    setCharacters(characters.map((x, i) => (i === index ? { ...x, views: [...x.views, ...added] } : x)));
+  }
+
+  function removeView(index: number, view: number) {
+    URL.revokeObjectURL(characters[index].views[view].url);
+    setCharacters(characters.map((x, i) => (i === index ? { ...x, views: x.views.filter((_, j) => j !== view) } : x)));
   }
 
   function removeCharacter(index: number) {
     URL.revokeObjectURL(characters[index].url);
+    characters[index].views.forEach((v) => URL.revokeObjectURL(v.url));
     setCharacters(characters.filter((_, i) => i !== index));
   }
 
@@ -494,15 +545,31 @@ export function Openjutsu() {
   const ready = colorFix ? detailOn || toneOn : mode === "object"
     ? editMode === "remove" || (editMode !== "add" || placement.length > 0) && (!!changeTo.trim() || !!look)
     : !!character;
-  const generateKind: Kind = mode === "object" ? "object"
+  const generateKind: Kind = mode === "head" ? "head" : mode === "object" ? "object"
     : mode === "post" ? post : mode === "simple" ? "simple" : montage ? "montage" : onePassEach ? "advanced_maxq" : "advanced";
   const tab = `Tab: ${mode === "post" ? `post/${post}` : mode === "object" ? `object/${editMode}` : mode === "advanced" && montage ? "advanced/montage" : mode}`;
 
-  function chooseLook(files: File[]) {
+  function chooseLook(files: File[], source?: string) {
     if (!files[0]) return;
+    if (isVideoFile(files[0])) {
+      setFramePick({ file: files[0], count: 1, target: "look" });
+      return;
+    }
     if (look) URL.revokeObjectURL(look.url);
-    setLook({ file: files[0], url: URL.createObjectURL(files[0]) });
+    setLook({ file: files[0], url: URL.createObjectURL(files[0]), source });
   }
+
+  function pickedFrames(files: File[]) {
+    if (!framePick) return;
+    const source = framePick.file.name;
+    if (framePick.target === "look") chooseLook(files, source);
+    else if (framePick.target === "views") addViews(framePick.index ?? 0, files, source);
+    else addCharacters(files, source);
+    setFramePick(null);
+  }
+
+  const framePicker = framePick && <FramePicker key={`${framePick.file.name}:${framePick.file.size}:${framePick.count}`} file={framePick.file} count={framePick.count}
+    label={`Frames from ${framePick.file.name}`} onPick={pickedFrames} onCancel={() => setFramePick(null)} />;
 
   async function submit(kind: Kind, review?: Review) {
     if (!video || (kind === "fit" ? !placement.length : kind !== "mask" && kind !== "people" && !ready)) return;
@@ -592,6 +659,19 @@ export function Openjutsu() {
       form.set("seed", String(seed));
       form.set("clip_seconds", String(clipSeconds));
     }
+    if (kind === "head" && character) {
+      form.set("picture", character.file);
+      form.set("long_hair", String(longHair));
+      form.set("paste_back", String(pasteBack));
+      form.set("target", "head");
+      form.set("resolution", resolutionField);
+      form.set("seed", String(seed));
+      form.set("clip_seconds", String(clipSeconds));
+    }
+    if (kind === "simple" || kind === "advanced" || kind === "face" || kind === "head") {
+      shown.forEach((c, i) => { if (identity.extras.length) for (const v of c.views) form.append(`picture_view_${i + 1}`, v.file); });
+      form.set("close_up", String(identity.closeUp));
+    }
     if (kind !== "mask" && kind !== "color" && kind !== "people" && kind !== "fit") {
       form.set("motion", String(motion));
       form.set("steps", String(steps));
@@ -610,13 +690,14 @@ export function Openjutsu() {
     const shared = { resolution, motion, hatFix, noLipSync, margin, seed, clipSeconds };
     const selectedModel = { model, loras: enabledLoras, steps, describer, textEncoder, videoVae, audioVae, acceleration: selectedAcceleration };
     let selection: SetupRequest;
-    if (kind === "simple") selection = { kind, settings: { ...shared, role: character?.role ?? "", target: String(form.get("target")) }, model: selectedModel };
-    else if (kind === "advanced" || kind === "advanced_maxq") selection = { kind, settings: { ...shared, roles: shown.map((c) => c.role) }, pictures: shown.length, model: selectedModel };
+    if (kind === "simple") selection = { kind, settings: { ...shared, role: character?.role ?? "", target: String(form.get("target")) }, model: selectedModel, identity };
+    else if (kind === "advanced" || kind === "advanced_maxq") selection = { kind, settings: { ...shared, roles: shown.map((c) => c.role) }, pictures: shown.length, model: selectedModel, identity };
     else if (kind === "montage") selection = { kind, settings: { ...shared, roles: shown.map((c) => c.role) }, pictures: shown.length, review: review ?? null, model: selectedModel };
     else if (kind === "object") selection = { kind, settings: { ...shared, mode: editMode as EditMode, target: String(form.get("target")), changeTo, biggestOnly, keepOutline,
       ...(editMode === "change" ? { paint: paint.map((p) => ({ ...p, frame: p.frame - Math.round((whole ? 0 : part.start) * 24) })) } : {}),
       ...(editMode === "add" ? { placement: placement.map((p) => ({ ...p, frame: p.frame - Math.round((whole ? 0 : part.start) * 24) })) } : {}) }, picture: !!look && editMode !== "remove", model: selectedModel };
-    else if (kind === "face") selection = { kind, settings: { style: faceStyle, seed, chunkSeconds }, model: selectedModel };
+    else if (kind === "face") selection = { kind, settings: { style: faceStyle, seed, chunkSeconds }, model: selectedModel, identity };
+    else if (kind === "head") selection = { kind, settings: { resolution, seed, clipSeconds, margin, longHair, pasteBack, target: "head" }, model: selectedModel, identity: { ...identity, extras: identity.extras.length ? identity.extras : [0] } };
     else if (kind === "color") selection = { kind, settings: { detail: detailOn ? detail : null, tone: toneOn ? tone : null } };
     else if (kind === "mask") selection = { kind, hatFix, margin, target: String(form.get("target")) };
     else selection = kind === "people" ? { kind, resolution, describer } : { kind, resolution };
@@ -816,7 +897,7 @@ export function Openjutsu() {
             </div>
 
             <div className="panel">
-              <h2><span>2</span> {mode === "object" ? "What to change" : colorFix ? "Colour fix" : faceFix ? "Whose face" : mode === "simple" ? "Character" : "Characters"}</h2>
+              <h2><span>2</span> {mode === "head" ? "The new head" : mode === "object" ? "What to change" : colorFix ? "Colour fix" : faceFix ? "Whose face" : mode === "simple" ? "Character" : "Characters"}</h2>
               {mode === "post" && (
                 <div className="segmented">
                   {POSTS.map((p) => (
@@ -878,14 +959,17 @@ export function Openjutsu() {
                   {editMode !== "remove" && (look ? (
                     <div className="character look">
                       <img src={look.url} alt="Reference picture" />
+                      {look.source && <span className="badge" title={look.source}>from video</span>}
                       <button className="remove" onClick={() => { URL.revokeObjectURL(look.url); setLook(null); }} aria-label="Remove picture">×</button>
                     </div>
                   ) : (
-                    <DropZone accept="image/*" onFiles={chooseLook} className="add">
+                    <DropZone accept={PICTURE_OR_VIDEO} onFiles={(f) => chooseLook(f)} className="add">
                       <strong>+</strong>
                       <span>{editMode === "add" ? "Picture of the object (optional)" : editMode === "background" ? "Picture of the place (optional)" : "Picture of the new look (optional)"}</span>
+                      <small>or a video to take a frame from</small>
                     </DropZone>
                   ))}
+                  {framePick?.target === "look" && framePicker}
                   <p className="hint">
                     {editMode === "change" && "Only what SAM tracks is regenerated: hair, a top, a car. A picture of an outfit, hairstyle or product is copied onto it."}
                     {editMode === "add" && "A new object is generated inside your placement area while the scene continues. Keep the supporting surface visible and describe where the object rests."}
@@ -906,8 +990,23 @@ export function Openjutsu() {
                 {shown.map((c, i) => (
                   <div className="character" key={c.url}>
                     <img src={c.url} alt={`Character ${i + 1}`} />
+                    {c.source && <span className="badge" title={c.source}>from video</span>}
                     <button className="remove" onClick={() => removeCharacter(i)} aria-label={`Remove character ${i + 1}`}>×</button>
-                    {mode !== "post" && <label>
+                    {extrasAllowed && <div className="views">
+                      {c.views.map((v, j) => (
+                        <div className="view" key={v.url}>
+                          <img src={v.url} alt={`Character ${i + 1}, photo ${j + 2}`} />
+                          <button className="remove" onClick={() => removeView(i, j)} aria-label={`Remove photo ${j + 2} of character ${i + 1}`}>×</button>
+                        </div>
+                      ))}
+                      {c.views.length < MAX_VIEWS - 1 && references < MAX_REFERENCES && (
+                        <DropZone accept={PICTURE_OR_VIDEO} onFiles={(f) => addViews(i, f)} multiple className="add view-add">
+                          <strong>+</strong>
+                          <small>{mode === "head" ? "Another angle" : "More photos of them"}</small>
+                        </DropZone>
+                      )}
+                    </div>}
+                    {mode !== "post" && mode !== "head" && <label>
                       <span>Who do they replace? (optional)</span>
                       <input
                         value={c.role}
@@ -919,12 +1018,18 @@ export function Openjutsu() {
                   </div>
                 ))}
                 {shown.length < limit && (
-                  <DropZone accept="image/*" onFiles={addCharacters} multiple={mode === "advanced"} className="add">
+                  <DropZone accept={PICTURE_OR_VIDEO} onFiles={(f) => addCharacters(f)} multiple={mode === "advanced" || mode === "head"} className="add">
                     <strong>+</strong>
-                    <span>Drop a photo</span>
+                    <span>{mode === "head" ? (shown.length ? "Another angle" : "Drop a photo of the head") : "Drop a photo"}</span>
+                    <small>or a video of them</small>
                   </DropZone>
                 )}
+                {(framePick?.target === "characters" || framePick?.target === "views") && framePicker}
               </div>
+              {extrasAllowed && shown.length > 0 && <p className="hint">
+                More photos of the same person (other angles, a close-up, other expressions) improve the likeness from every side. Up to {MAX_VIEWS} per person;
+                H3 takes {MAX_REFERENCES} reference pictures in all ({references} used{identity.closeUp ? `, ${shown.length} of them face close-ups` : ""}).
+              </p>}
               {faceFix ? (<>
                 <div className="segmented">
                   {(Object.keys(FACE_STYLE_TEXT) as FaceStyle[]).map((f) => (
@@ -935,7 +1040,13 @@ export function Openjutsu() {
                   {FACE_STYLE_TEXT[faceStyle].hint} Use the photo the video was made with. Only that person&apos;s face changes; faces
                   taller than a fifth of the frame are already sharp and are left alone.
                 </p>
-              </>) : mode === "simple" ? (
+              </>) : mode === "head" ? (
+                <p className="hint">
+                  Only the head and hair of the main person (the biggest head in each clip) are regenerated, with this face, hairstyle and skin.
+                  The body, clothes, hands, background and sound stay pixel for pixel. Use a sharp photo with the whole head and hair in view;
+                  add a three-quarter and a profile view (or drop a video of the person) so turns of the head keep the likeness.
+                </p>
+              ) : mode === "simple" ? (
                 <p className="hint">
                   The character replaces the main person in the video, the one who fills the most of the frame. Everyone else stays.
                   Mirrors and reflections do not work yet.
@@ -1031,6 +1142,11 @@ export function Openjutsu() {
               <input type="checkbox" checked={noLipSync} onChange={(event) => setNoLipSync(event.target.checked)} />
               <i aria-hidden />
             </label>}
+            {extrasAllowed && mode !== "post" && <label className="setting toggle">
+              <span>Face close-up <small>Also sends H3 a close-up of each character&apos;s face and hair, cropped from their main photo, so the likeness survives when the photo is wide. Uses one of the {MAX_REFERENCES} reference pictures per character.</small></span>
+              <input type="checkbox" checked={closeUp} onChange={(event) => setCloseUp(event.target.checked)} />
+              <i aria-hidden />
+            </label>}
             {mode === "advanced" && !montage && (
               <label className="setting toggle">
                 <span>One pass per person <small>Each character gets their own H3 pass with only their photo, so about twice the generation time.{shown.length === 2 ? "" : " Needs exactly two characters."}</small></span>
@@ -1041,9 +1157,20 @@ export function Openjutsu() {
             {mode !== "post" && <div className="setting">
               <span>Mask margin <small>{mode === "object"
                 ? editMode === "background" ? "How far the new place reaches into the edge of what stays." : "Room around it for a bigger new shape and its shadow."
+                : mode === "head" ? "Room around the head for a bigger head or taller hair, and above it for hair height. Loose for big hair, tight for close-ups."
                 : <>Room around the person for a differently built character.{mode === "simple" ? " Check mask shows it." : ""}</>}</small></span>
               <MarginPicker value={margin} onChange={setMargin} />
             </div>}
+            {mode === "head" && <label className="setting toggle">
+              <span>Long hair <small>Also tracks the hair, so hair that falls past the head (onto the shoulders or back) is replaced too, and the old hairstyle never shows through. About 45 s more per clip.</small></span>
+              <input type="checkbox" checked={longHair} onChange={(event) => setLongHair(event.target.checked)} />
+              <i aria-hidden />
+            </label>}
+            {mode === "head" && <label className="setting toggle">
+              <span>Paste onto the original <small>Outside a feathered head mask the frames are the source itself, not re-encoded, so the body and background stay bit-exact.</small></span>
+              <input type="checkbox" checked={pasteBack} onChange={(event) => setPasteBack(event.target.checked)} />
+              <i aria-hidden />
+            </label>}
             <details>
               <summary>Advanced</summary>
               <div className="setting">
@@ -1064,7 +1191,7 @@ export function Openjutsu() {
                   <input type="range" min={CLIP_SECONDS.min} max={CLIP_SECONDS.max} step={0.5} value={clipSeconds} onChange={(event) => setClipSeconds(Number(event.target.value))} />
                 </div>
               )}
-              {mode !== "post" && <div className="setting">
+              {mode !== "post" && mode !== "head" && <div className="setting">
                 <span>Motion reference <small>Size of the grey figures H3 copies the motion from. Bigger follows the source poses a bit more closely; sampling takes about a third longer at 768 px and about 2.4× as long at 1376 px.</small></span>
                 <div className="segmented">
                   {MOTION_SIZES.map((m) => (

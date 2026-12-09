@@ -3,12 +3,12 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { POST } from "../app/api/setup/route.ts";
 import { DEFAULT_TONE } from "../lib/color.ts";
-import { JOB_KINDS } from "../lib/comfy.ts";
+import { JOB_KINDS, workflowFile } from "../lib/comfy.ts";
 import { DEFAULT_MODEL } from "../lib/model.ts";
 import { checkSetup, inspectSetup, setupGraph, type NodeRegistry, type SetupRequest } from "../lib/setup.ts";
 import type { ApiGraph, SimpleSettings } from "../lib/simple.ts";
 
-const load = (kind: string): ApiGraph => JSON.parse(readFileSync(new URL(`../workflows/${kind}.api.json`, import.meta.url), "utf8"));
+const load = (kind: string): ApiGraph => JSON.parse(readFileSync(new URL(`../workflows/${workflowFile(kind as (typeof JOB_KINDS)[number])}.api.json`, import.meta.url), "utf8"));
 const settings: SimpleSettings = { role: "the drummer", resolution: "480p", motion: 512, hatFix: false, noLipSync: false, margin: "normal", target: "person", seed: 0, clipSeconds: 6 };
 const simple: SetupRequest = { kind: "simple", settings, model: DEFAULT_MODEL };
 
@@ -61,6 +61,20 @@ test("all custom node types in the exports have a pack mapping", () => {
   const core = missing.packs.find((p) => p.url === "https://github.com/Comfy-Org/ComfyUI")!;
   assert.ok(core.nodes.includes("SAM3_VideoTrack"));
   assert.ok(core.nodes.every((name) => !custom.test(name)), core.nodes.join(", "));
+});
+
+test("head swap needs the Head Swap LoRA, KJNodes' ResizeMask and H3-FaceRefine for the close-up", () => {
+  const head: SetupRequest = { kind: "head", settings: { resolution: "480p", seed: 0, clipSeconds: 6, margin: "normal", longHair: true, pasteBack: true, target: "head" },
+    model: DEFAULT_MODEL, identity: { extras: [1], closeUp: true } };
+  const graph = setupGraph(load("head"), head);
+  assert.ok(Object.values(graph).some((n) => n.class_type === "MiniMaxH3AddGuide"));
+  const registry = registryFor(graph);
+  delete registry.ResizeMask;
+  delete registry.H3FaceTrackCrop;
+  (registry.LoraLoaderModelOnly.input!.required!.lora_name[0] as string[]).splice(0);
+  const result = inspectSetup(graph, registry);
+  assert.deepEqual(result.packs.map((p) => p.name).sort(), ["ComfyUI-H3-FaceRefine", "ComfyUI-KJNodes"]);
+  assert.ok(result.models.some((m) => m.name === "minimax_h3_head_swap_v1.0_r32.safetensors" && m.folder === "loras"));
 });
 
 test("disabled colour steps and unrelated features do not block a job", () => {

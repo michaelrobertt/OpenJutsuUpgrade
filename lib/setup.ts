@@ -5,13 +5,16 @@ import { pruneFace, type FaceSettings } from "./face.ts";
 import { applyDescriber, applyModel, type ModelSettings } from "./model.ts";
 import { PEOPLE_NODES, pruneMontage, type Review } from "./montage.ts";
 import { pruneObject, type ObjectSettings } from "./object.ts";
+import { applyIdentity, type Identity } from "./identity.ts";
+import { pruneHead, withHeadLora, type HeadSettings } from "./head.ts";
 import { cropSource, pruneMask, pruneSimple, type ApiGraph, type Margin, type Resolution, type SimpleSettings } from "./simple.ts";
 
 export type SetupRequest =
-  | { kind: "simple"; settings: SimpleSettings; model: ModelSettings }
-  | { kind: "advanced" | "advanced_maxq"; settings: AdvancedSettings; pictures: number; model: ModelSettings }
+  | { kind: "simple"; settings: SimpleSettings; model: ModelSettings; identity?: Identity }
+  | { kind: "advanced" | "advanced_maxq"; settings: AdvancedSettings; pictures: number; model: ModelSettings; identity?: Identity }
   | { kind: "object"; settings: ObjectSettings; picture: boolean; model: ModelSettings }
-  | { kind: "face"; settings: FaceSettings; model: ModelSettings }
+  | { kind: "face"; settings: FaceSettings; model: ModelSettings; identity?: Identity }
+  | { kind: "head"; settings: HeadSettings; model: ModelSettings; identity?: Identity }
   | { kind: "color"; settings: ColorSettings }
   | { kind: "mask"; hatFix: boolean; margin: Margin; target: string }
   | { kind: "people"; resolution: Resolution; describer?: string }
@@ -33,7 +36,7 @@ const PACKS = [
   { name: "ComfyUI-MiniMaxH3-Context-Loop (0.7.3+)", url: "https://github.com/ethanfel/ComfyUI-MiniMaxH3-Context-Loop", nodes: ["MiniMaxH3GenerationProfile", "MiniMaxH3SourceTimeline", "MiniMaxH3ChainPlanModern", "MiniMaxH3ChainLoopStart", "MiniMaxH3ChainCurrent", "MiniMaxH3ChainContext", "MiniMaxH3ChainSegmentSave", "MiniMaxH3ChainReview", "MiniMaxH3ChainLoopEnd", "MiniMaxH3ChainAssemble", "MiniMaxH3ContexLoopMaskSlice", "MiniMaxH3ContexMaskedTarget", "MiniMaxH3ContexMaskGridPreview", "MiniMaxH3LoopTrim"] },
   { name: "comfyui-h3-oneclick-swap", url: "https://github.com/D3voz/comfyui-h3-oneclick-swap", nodes: ["H3OneClickSwapPlan", "H3AdvancedSwapPlan", "H3ObjectSwapPlan", "H3ObjectPlacementMask", "H3AddFitCheck", "H3AddMovingArea", "H3PaintedEditArea", "H3SoundtrackOrSilence", "H3SourceSlice", "H3PeopleMask", "H3GreyMannequins", "H3ClipShots", "H3FillShots", "H3TrackCrops", "H3TrackRoles", "H3RoleMask", "H3SubjectPrompt", "H3MontagePeople", "H3MontageTracks", "H3MontagePicks", "H3MontagePlan", "H3MontagePass", "H3FaceChunks", "H3FaceJoin"] },
   { name: "ComfyUI-Fantastic-MiniMaxH3-PromptBuilder", url: "https://github.com/Adudeguyman/ComfyUI-Fantastic-MiniMaxH3-PromptBuilder", nodes: ["MiniMaxH3FantasticVideoEditLatent"] },
-  { name: "ComfyUI-KJNodes", url: "https://github.com/kijai/ComfyUI-KJNodes", nodes: ["GrowMaskWithBlur", "ImageAndMaskPreview", "VRAM_Debug"] },
+  { name: "ComfyUI-KJNodes", url: "https://github.com/kijai/ComfyUI-KJNodes", nodes: ["GrowMaskWithBlur", "ImageAndMaskPreview", "VRAM_Debug", "ResizeMask"] },
   { name: "ComfyUI-VideoHelperSuite", url: "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite", nodes: ["VHS_LoadVideo", "VHS_SelectEveryNthImage", "VHS_VideoCombine"] },
   { name: "ComfyUI-H3-FaceRefine", url: "https://github.com/Carasibana/ComfyUI-H3-FaceRefine", nodes: ["H3FaceTrackCrop", "H3FaceMaskSAM", "H3FaceStitch"] },
   { name: "ComfyUI-Impact-Pack", url: "https://github.com/ltdrdata/ComfyUI-Impact-Pack", nodes: ["SAMLoader"] },
@@ -60,6 +63,7 @@ export function setupGraph(source: ApiGraph, selection: SetupRequest): ApiGraph 
   let graph: ApiGraph;
   if (selection.kind === "simple") graph = pruneSimple(source, selection.settings);
   else if (selection.kind === "object") graph = pruneObject(source, selection.picture, selection.settings);
+  else if (selection.kind === "head") graph = pruneHead(source, selection.settings, selection.identity).graph;
   else if (selection.kind === "face") graph = pruneFace(source, selection.settings);
   else if (selection.kind === "color") graph = pruneColor(source, selection.settings);
   else if (selection.kind === "mask") graph = pruneMask(source, selection.hatFix, selection.margin, selection.target);
@@ -68,7 +72,12 @@ export function setupGraph(source: ApiGraph, selection: SetupRequest): ApiGraph 
     graph = structuredClone(source);
     if (typeof selection.resolution === "object") cropSource(graph, PEOPLE_NODES.video, selection.resolution);
   } else graph = pruneAdvanced(source, selection.pictures, selection.settings);
-  if ("model" in selection) applyModel(graph, selection.model);
+  if ("model" in selection) applyModel(graph, selection.kind === "head" ? withHeadLora(selection.model) : selection.model);
+  // The close-up adds H3-FaceRefine's crop node and its YOLO face model, so the check lists them when missing.
+  if ("identity" in selection && selection.identity && selection.kind !== "advanced_maxq" && selection.kind !== "head") {
+    const workflow = selection.kind === "simple" ? "simple" : selection.kind === "face" ? "face" : "advanced";
+    applyIdentity(graph, workflow, "pictures" in selection ? selection.pictures : 1, selection.identity);
+  }
   else if (selection.kind === "people") applyDescriber(graph, selection.describer);
   return graph;
 }

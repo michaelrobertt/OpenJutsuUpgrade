@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { canvasSize, CUSTOM_SIZE, MAX_SEED, MIN_SECTION_SECONDS, MOTION_SIZES, PLACES, placeStart, RESOLUTIONS, timecode } from "../lib/simple.ts";
 import { MAX_LORAS, STEPS, STRENGTH } from "../lib/model.ts";
+import { FramePicker } from "./frame-picker.tsx";
+import { isVideoFile } from "../lib/frames.ts";
 import { DEFAULT_PICTURE_VIDEO, FRAME_RELIGHT_PROMPT, LIGHT_LOOKS, parsePictureVideoSettings, pictureFrames, RELIGHT_PROMPT, solarLoraFiles, type PictureVideoSettings } from "../lib/picture.ts";
 
 const PROMPT = "change <image 1> character pose follow the  <image 2> pose. keep the final image as same body cut as <image 2> . do not change the background of <image 1> and do not add anything extra in <image 1>.";
@@ -15,6 +17,7 @@ type Job = { id: string; stage: "prepare" | "describe" | "render" };
 export function FromPicture({ initialVideo, initialPicture, start: initialStart = 0, describer }: { initialVideo?: File; initialPicture?: File; start?: number; describer: string }) {
   const [video, setVideo] = useState<File | null>(initialVideo ?? null);
   const [picture, setPicture] = useState<File | null>(initialPicture ?? null);
+  const [pictureVideo, setPictureVideo] = useState<File | null>(null);
   const [videoUrl, setVideoUrl] = useState("");
   const [pictureUrl, setPictureUrl] = useState("");
   const [size, setSize] = useState<[number, number] | null>(null);
@@ -213,7 +216,8 @@ export function FromPicture({ initialVideo, initialPicture, start: initialStart 
         </>}
         <label className="setting toggle"><span>Relight the video's own person <small>No new character: only the light changes.</small></span><input type="checkbox" checked={ownPerson} disabled={busy} onChange={(event) => { invalidate(); setOwnPerson(event.target.checked); if (event.target.checked && look < 0) setLook(0); }} /><i /></label>
         {!ownPerson && <>
-          <label>Character picture · image 1<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) { invalidate(); setPicture(file); } }} /></label>
+          <label>Character picture · image 1 <small>A photo, or a video of the character to take a frame from.</small><input type="file" accept="image/png,image/jpeg,image/webp,video/*,.mkv" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (!file) return; if (isVideoFile(file)) { setPictureVideo(file); return; } invalidate(); setPicture(file); }} /></label>
+          {pictureVideo && <FramePicker file={pictureVideo} count={1} label={`Frames from ${pictureVideo.name}`} onCancel={() => setPictureVideo(null)} onPick={([file]) => { setPictureVideo(null); if (file) { invalidate(); setPicture(file); } }} />}
           {pictureUrl && <img className="picture-reference" src={pictureUrl} alt="Character and background reference" />}
         </>}
         <small>The part's first frame is {ownPerson ? "the picture FLUX relights" : "image 2"}. Choose the render settings after reviewing the prepared image.</small>
