@@ -11,7 +11,8 @@ const ffmpeg = () => process.env.FFMPEG_PATH || "ffmpeg";
 
 function run(args: string[]): Promise<{ code: number | null; stderr: string; missing: boolean }> {
   return new Promise((resolve) => {
-    execFile(ffmpeg(), args, { windowsHide: true, maxBuffer: 8 * 1024 * 1024, timeout: 300_000 }, (error, _stdout, stderr) => {
+    // turbopackIgnore: the program is a runtime path, not a project file to trace into the build.
+    execFile(/* turbopackIgnore: true */ ffmpeg(), args, { windowsHide: true, maxBuffer: 8 * 1024 * 1024, timeout: 300_000 }, (error, _stdout, stderr) => {
       const missing = (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
       resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stderr: String(stderr), missing });
     });
