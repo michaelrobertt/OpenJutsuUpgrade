@@ -1,0 +1,190 @@
+{
+ "_comment": "Everything the installer fetches, pinned. Packs and ComfyUI are the revisions tested together; models carry Hugging Face's SHA-256.",
+ "uv": {
+  "version": "0.13.13",
+  "url": "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-pc-windows-msvc.zip",
+  "sha256": "b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a"
+ },
+ "python": "3.12.10",
+ "node": {
+  "version": "v26.15.0",
+  "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip",
+  "sha256": "879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53"
+ },
+ "torchIndex": "https://download.pytorch.org/whl/cu130",
+ "minDriver": 580,
+ "comfyui": {
+  "repo": "Comfy-Org/ComfyUI",
+  "rev": "96489a738aa2b10cf8505d63348543d5d9e0595a",
+  "tag": "v0.48.0"
+ },
+ "packs": [
+  {
+   "folder": "ComfyUI-Fantastic-MiniMaxH3-PromptBuilder",
+   "repo": "Adudeguyman/ComfyUI-Fantastic-MiniMaxH3-PromptBuilder",
+   "rev": "22e719fe89336c628383363182a4da3cb58d4f9b"
+  },
+  {
+   "folder": "ComfyUI-H3-FaceRefine",
+   "repo": "Carasibana/ComfyUI-H3-FaceRefine",
+   "rev": "d8521d14fe0d721d80cd9417fff5a559cbc21aba"
+  },
+  {
+   "folder": "ComfyUI-Impact-Pack",
+   "repo": "ltdrdata/ComfyUI-Impact-Pack",
+   "rev": "ae36fec6354d32a4d609e7b4c632646f0104ca2b"
+  },
+  {
+   "folder": "ComfyUI-KJNodes",
+   "repo": "kijai/ComfyUI-KJNodes",
+   "rev": "9559aab63ed201d9ebc407fa3fe10261ebd97a93"
+  },
+  {
+   "folder": "ComfyUI-MiniMaxH3-Context-Loop",
+   "repo": "ethanfel/ComfyUI-MiniMaxH3-Context-Loop",
+   "rev": "43afeffcc570beb5f7382593e79e4b211c7e02f6"
+  },
+  {
+   "folder": "ComfyUI-VideoHelperSuite",
+   "repo": "Kosinkadink/ComfyUI-VideoHelperSuite",
+   "rev": "775ae691ecbab6a6d09a2c186f95d130cf8a10d3"
+  },
+  {
+   "folder": "Orion4D_FXMax",
+   "repo": "orion4d/Orion4D_FXMax",
+   "rev": "7048e8423ad7d1a6a52119d0d4870c2b7fc2885f"
+  },
+  {
+   "folder": "SolarRenderer",
+   "repo": "Enderfga/SolarRenderer",
+   "rev": "fa8e6f18695552c9d9a999996b7d44db2cf11d69"
+  },
+  {
+   "folder": "comfyui-h3-oneclick-swap",
+   "repo": "D3voz/comfyui-h3-oneclick-swap",
+   "rev": "e44a56e92920000e675d14be484aea0d7498d63e"
+  },
+  {
+   "folder": "comfyui-image-detail-contrast",
+   "repo": "D3voz/comfyui-image-detail-contrast",
+   "rev": "485a5e246424ce012b998862b45f06d21e8d63b2"
+  },
+  {
+   "folder": "comfyui-websocket-reconnect-fix",
+   "repo": "D3voz/comfyui-websocket-reconnect-fix",
+   "rev": "12b5fdf38e8bdbf8a560b9196561244bf65621f4"
+  },
+  {
+   "folder": "comfyui_controlnet_aux",
+   "repo": "Fannovel16/comfyui_controlnet_aux",
+   "rev": "c2655d2970d810d8a3d71deed204cdf416b66132"
+  }
+ ],
+ "models": [
+  {
+   "folder": "checkpoints",
+   "name": "sam3.1_multiplex_fp16.safetensors",
+   "url": "https://huggingface.co/Comfy-Org/sam3.1/resolve/main/checkpoints/sam3.1_multiplex_fp16.safetensors",
+   "size": 1745546848,
+   "sha256": "9ba99c92703c2e8b4f47de2d34a539bb8e18923049e238b780d70dbe6368eb03",
+   "group": "core"
+  },
+  {
+   "folder": "vae",
+   "name": "minimax_h3_audio_vae_fp32.safetensors",
+   "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors",
+   "size": 605254808,
+   "sha256": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48",
+   "group": "core"
+  },
+  {
+   "folder": "vae",
+   "name": "minimax_h3_video_vae_int8_convrot.safetensors",
+   "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+   "size": 2811065184,
+   "sha256": "52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e",
+   "group": "core"
+  },
+  {
+   "folder": "loras",
+   "name": "minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors",
+   "url": "https://huggingface.co/Kijai/MiniMax-H3-experimental/resolve/main/loras/minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors",
+   "size": 366647000,
+   "sha256": "ddfdd94f4c9a0f32bf3649bb8e98ca20db572e4db6bcd9cca546a5b33ea32d11",
+   "group": "core"
+  },
+  {
+   "folder": "loras",
+   "name": "minimax_h3_head_swap_v1.0_r32.safetensors",
+   "url": "https://huggingface.co/Alissonerdx/Minimax-H3-ComfyUI/resolve/main/loras/minimax_h3_head_swap_v1.0_r32.safetensors",
+   "size": 310177072,
+   "sha256": "ea97bd1a8178460661055784d63b4cb560732196fd15d5d7f33bfd214b65ab00",
+   "group": "core"
+  },
+  {
+   "folder": "text_encoders",
+   "name": "qwen3vl_8b_int8_convrot.safetensors",
+   "url": "https://huggingface.co/Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+   "size": 9350798360,
+   "sha256": "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f",
+   "group": "core"
+  },
+  {
+   "folder": "text_encoders",
+   "name": "qwen3vl_32b_minimax_h3_int4_convrot.safetensors",
+   "url": "https://huggingface.co/Merserk/MiniMax-H3-INT4-ConvRot/resolve/main/qwen3vl_32b_minimax_h3_int4_convrot.safetensors",
+   "size": 14952506624,
+   "sha256": "4389571ab5db4180bcae33d13d07855319530f60a85ab0f1061379401a8ef66c",
+   "group": "core"
+  },
+  {
+   "folder": "diffusion_models",
+   "name": "minimax_h3_ref2va_pruned_int4_convrot.safetensors",
+   "url": "https://huggingface.co/Merserk/MiniMax-H3-INT4-ConvRot/resolve/main/minimax_h3_ref2va_pruned_int4_convrot.safetensors",
+   "size": 11337536776,
+   "sha256": "71b667abcdc16f11920b1a5aaa9e14521f0ac432377f1ee968ea0c500652fdc3",
+   "group": "core"
+  },
+  {
+   "folder": "diffusion_models",
+   "name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+   "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+   "size": 20970379616,
+   "sha256": "9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779",
+   "group": "int8"
+  },
+  {
+   "folder": "ultralytics/bbox",
+   "name": "face_yolov8m.pt",
+   "url": "https://huggingface.co/Bingsu/adetailer/resolve/main/face_yolov8m.pt",
+   "size": 52026019,
+   "sha256": "717923c19b3f4bbf5250b728f1fa6b2cb72a33aed1d236ea9caf0e21ad943e5f",
+   "group": "fixfaces"
+  },
+  {
+   "folder": "ultralytics/segm",
+   "name": "person_yolov8m-seg.pt",
+   "url": "https://huggingface.co/Bingsu/adetailer/resolve/main/person_yolov8m-seg.pt",
+   "size": 54827683,
+   "sha256": "c8ab26f517173b1fe8342d336a09f443eb61cb08dcbfc78d53fff4c2547ae81e",
+   "group": "fixfaces"
+  },
+  {
+   "folder": "sams",
+   "name": "sam_vit_b_01ec64.pth",
+   "url": "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth",
+   "size": 375042383,
+   "sha256": "ec2df62732614e57411cdcf32a23ffdf28910380d03139ee0f4fcbe91eb8c912",
+   "group": "fixfaces"
+  },
+  {
+   "folder": "insightface/models/buffalo_l",
+   "name": "buffalo_l.zip",
+   "url": "https://github.com/deepinsight/insightface/releases/download/model-zoo/buffalo_l.zip",
+   "size": 288621354,
+   "sha256": "80ffe37d8a5940d59a7384c201a2a38d4741f2f3c51eef46ebb28218a7b0ca2f",
+   "group": "fixfaces",
+   "unzip": true
+  }
+ ]
+}

@@ -1,3 +1,29 @@
+# OpenJutsuUpgrade
+
+An improved version of [Openjutsu](https://github.com/D3voz/openjutsu) by D3voz (MIT). Everything below the line is the original README, updated where this version changes things. What this version adds:
+
+- **Total head swap** mode: only the head and hair of the main person change, from a photo of the new head. Body, clothes, hands, background and sound stay pixel for pixel (pasted back outside a feathered mask). SAM 3.1 tracks the head; **Long hair** also tracks the hair and replaces it where it falls on the shoulders. Generation uses the [Head Swap LoRA](https://huggingface.co/Alissonerdx/Minimax-H3-ComfyUI) by Alissonerdx with its own prompt template, and the frame-aligned source clip as an H3 guide, so the new head follows the original head's turns, expressions and mouth. See `lib/head.ts`.
+- **Videos as character input**: drop a video wherever a character photo goes. The app scores frames for sharpness, exposure and contrast and suggests the best ones; you can change the pick before using them.
+- **Several photos of the same person** for better identity: up to four photos per character (front, three-quarter, profile, or frames from a video), plus an automatic face-and-hair close-up from the main photo. They become extra H3 reference pictures, and the prompt tells H3 that they show the same person and which picture the clothes come from. All within H3's limit of nine reference pictures. See `lib/identity.ts`.
+- **One-click installer** for a PC with nothing on it: [download `OpenJutsuUpgrade-Setup.bat` from the latest release](../../releases/latest) and double-click it. It fetches a portable Python, Node.js, ComfyUI with every custom-node pack at tested revisions, PyTorch for CUDA 13.0 and the model files (about 45 GB, resumable, SHA-256-checked). Nothing is installed system-wide. Needs Windows 10/11 64-bit, an NVIDIA GPU with 12 GB+ VRAM and driver 580+, 32 GB RAM recommended.
+- **Offline bundle**: `installer/build-offline.ps1` packs a finished install into a self-extracting 7-Zip archive in 4 GB volumes, to copy to a PC without internet. Keep it private: several model licences do not allow redistribution.
+- If the INT8 base model is not installed, the app uses the INT4 pruned one (the size for 12 GB cards) on its own.
+
+### Install
+
+| Situation | Do this |
+| --- | --- |
+| New PC, with internet | Download `OpenJutsuUpgrade-Setup.bat` from [Releases](../../releases/latest) and double-click it. Optional: give an install folder as the first argument (default `C:OpenJutsuUpgrade`). |
+| From a clone of this repo | `installerInstall from this folder.bat` |
+| PC without internet | On a PC with the install, run `powershell -ExecutionPolicy Bypass -File installeruild-offline.ps1`, copy the `OpenJutsuUpgrade-Offline` folder over, run its `.exe`, then `Start OpenJutsuUpgrade.bat`. |
+| Bigger GPU (24 GB+) | Add the INT8 base model: `install.ps1 -Models core,fixfaces,int8` |
+
+Start it with the **OpenJutsuUpgrade** desktop shortcut (or `Start OpenJutsuUpgrade.bat` in the install folder). It starts ComfyUI, comfy-api-proxy and the app, then opens <http://127.0.0.1:3000>.
+
+The installer does not include FLUX for **From picture**; add those models as the original README below describes.
+
+---
+
 # Openjutsu
 
 An open-source, Genjutsu-style character and object swap for video. Drop a video and a character photo, press **Generate**, and the main person in the video is replaced by your character. Or change their hair or clothes, remove something, or put them somewhere else. The camera, cuts, motion and soundtrack stay. Everything runs on open weights on your own GPU: MiniMax H3 for the video, SAM 3.1 to track people, and Qwen3-VL 8B to describe the pictures and shots.
@@ -26,6 +52,7 @@ Choose according to available VRAM and leave room for image/video context and wo
 
 - **Simple motion transfer**: available. One character replaces the main person (the one who fills the most of the frame). Runs `workflows/simple.api.json`, exported from `H3 One-Click Single Swap (DMAD 6 step).json`.
 - **Advanced motion transfer**: available. 1–4 characters, each with an optional role; every tracked person is matched to a role per shot, and people without a character stay untouched. Runs `workflows/advanced.api.json`, exported from `H3 One-Click Advanced Swap (DMAD 6 step).json`; **One pass per person** (two characters) runs `workflows/advanced_maxq.api.json`.
+- **Total head swap** (OpenJutsuUpgrade): available. Only the head and hair of the main person are regenerated from a head photo (plus optional extra angles and a video), using the Head Swap LoRA and the source clip as a frame-aligned guide; the rest is pasted back from the source. Built from `workflows/object.api.json` by `lib/head.ts`.
 - **Object swap**: available. **Change** what SAM tracks (hair, a jacket, a car) into what you describe or show in a picture; **Remove** it; or change the **Background** around it (`person` stays). Only that area is regenerated. Runs `workflows/object.api.json`, exported from `H3 One-Click Object Swap (DMAD 6 step).json`.
 - **From picture** (under Object swap): FLUX prepares the character in the raw video frame's pose and body cut while keeping the character picture's background. Review or regenerate the image, then choose **Use this image** to set the video length, video and motion-reference resolutions, models, LoRAs, steps and seed. SolarRenderer defaults to four steps with a selectable rank-384 or rank-64 four-step/control pair and supports up to 15 seconds, like the native H3 renderer. SolarRenderer clips longer than six seconds can take considerably longer to render, especially at higher resolutions; see the workflow requirements for the extended-silence node fix. Both LoRA file pickers support `models/loras` and its subfolders. **Use this image** also has the visual describer watch the part and write what happens (actions, held objects, expressions), then rewrite it for the prepared picture; check and edit that video description before rendering. **Render video** reuses the saved preview with normal-map motion guidance, the video description and the source soundtrack, in one clip without a context loop. H3 rounds the requested length down to its valid frame grid. **Relight** (off by default) changes the light in the same FLUX pass: pick one of seventeen looks, each shown with an example picture, or describe your own light. FLUX then sees only your picture, and the Qwen 3.5 9B prompt upsampler reads the pose from the video frame. Magenta club and Teal lasers mostly recolour the background. **Relight the video's own person** skips the character picture: FLUX relights the video frame itself, keeping its person, pose and setting. See [the workflow requirements](workflows/picture/README.md).
 - **Post-processing**: available, for a finished video. **Fix faces**: H3 draws faces poorly when the person is small in the frame, so this redraws the face of the person in a photo at close-up size and pastes it back. Runs `workflows/face.api.json`, written by `workflows/build/openjutsu_face_build.py`. **Fix colours** softens H3's harsh look without an H3 run: Image Detail Contrast takes some fine detail contrast out, then Orion4D's DCTL Tone Mapper grades every frame. Runs `workflows/color.api.json`.
@@ -193,4 +220,4 @@ Notes:
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE). Model licences are separate. Fix faces depends on InsightFace `buffalo_l`, which is licensed for non-commercial research only, and on the Ultralytics YOLO weights from Bingsu/adetailer, which are AGPL-3.0.
+MIT, see [`LICENSE`](LICENSE). Model licences are separate. The Head Swap LoRA is by Alissonerdx; check its model card for its licence. Fix faces depends on InsightFace `buffalo_l`, which is licensed for non-commercial research only, and on the Ultralytics YOLO weights from Bingsu/adetailer, which are AGPL-3.0.

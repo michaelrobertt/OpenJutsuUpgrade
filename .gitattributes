@@ -1,2 +1,3 @@
 * text=auto eol=lf
-*.bat text eol=crlf
+# Batch files keep CRLF in the repo and in GitHub source zips (cmd.exe misreads labels with LF only).
+*.bat -text
