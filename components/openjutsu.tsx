@@ -103,7 +103,7 @@ type Settings = {
   mode: Mode; maxQuality: boolean; montage: boolean; resolution: Resolution; customSize: Size; hatFix: boolean; noLipSync: boolean; closeUp: boolean; longHair: boolean; pasteBack: boolean;
   margin: Margin; target: string; editMode: EditTab; editTarget: string; biggestOnly: boolean; keepOutline: boolean; post: Post;
   detailOn: boolean; detail: number; toneOn: boolean; tone: ToneSettings; tonePreset: string; faceStyle: FaceStyle;
-  chunkSeconds: number; seed: number; clipSeconds: number; motion: MotionSize; steps: number; model: string; loras: Lora[];
+  chunkSeconds: number; seed: number; clipSeconds: number; motion: MotionSize; steps: number; baseModel: string; loras: Lora[];
   useLoras: boolean; describer: string; textEncoder: string; videoVae: string; audioVae: string; acceleration: Acceleration;
 };
 
@@ -124,7 +124,7 @@ const SETTING_CHECKS: Record<keyof Settings, (value: unknown) => boolean> = {
     && Object.entries(TONE_RANGES).every(([key, range]) => inRange(range)((value as ToneSettings)[key as ToneValue])),
   tonePreset: isString, faceStyle: oneOf(FACE_STYLES), chunkSeconds: inRange(CHUNK_SECONDS),
   seed: (value) => Number.isInteger(value) && inRange({ min: 0, max: MAX_SEED })(value), clipSeconds: inRange(CLIP_SECONDS),
-  motion: oneOf(MOTION_SIZES), steps: (value) => Number.isInteger(value) && inRange(STEPS)(value), model: isString,
+  motion: oneOf(MOTION_SIZES), steps: (value) => Number.isInteger(value) && inRange(STEPS)(value), baseModel: isString,
   loras: (value) => Array.isArray(value) && value.length <= MAX_LORAS && value.every((l) => !!l && isString(l.name) && inRange(STRENGTH)(l.strength) && (l.speed === undefined || isBoolean(l.speed)) && (l.enabled === undefined || isBoolean(l.enabled))),
   useLoras: isBoolean, describer: isString, textEncoder: isString, videoVae: isString, audioVae: isString, acceleration: oneOf(ACCELERATIONS),
 };
@@ -293,6 +293,10 @@ export function Openjutsu() {
   const speedLora = hasSpeedLora(enabledLoras);
   const selectedAcceleration = speedLora ? "none" : acceleration;
   const [files, setFiles] = useState<ModelFiles>({ models: [], loras: [], textEncoders: [], vaes: [] });
+  // The base model a job uses: the one picked (or the default, INT8) when it is installed, else an installed fallback.
+  // Only the pick is saved ("baseModel"; the old "model" setting also saved the fallback, so a later INT8 install was
+  // never used), so installing a better model takes effect without changing settings.
+  const activeModel = files.models.length ? installedModel(model, files.models) : model;
   const [submitting, setSubmitting] = useState(false);
   const [checkingSetup, setCheckingSetup] = useState(false);
   const [setup, setSetup] = useState<SetupResult | null>(null);
@@ -314,7 +318,7 @@ export function Openjutsu() {
 
   const settings: Settings = {
     mode, maxQuality, montage, resolution, customSize, hatFix, noLipSync, closeUp, longHair, pasteBack, margin, target, editMode, editTarget, biggestOnly, keepOutline, post,
-    detailOn, detail, toneOn, tone, tonePreset, faceStyle, chunkSeconds, seed, clipSeconds, motion, steps, model, loras,
+    detailOn, detail, toneOn, tone, tonePreset, faceStyle, chunkSeconds, seed, clipSeconds, motion, steps, baseModel: model, loras,
     useLoras, describer, textEncoder, videoVae, audioVae, acceleration,
   };
   const savedSettings = JSON.stringify(settings);
@@ -325,7 +329,7 @@ export function Openjutsu() {
     setHatFix(s.hatFix); setNoLipSync(s.noLipSync); setCloseUp(s.closeUp); setLongHair(s.longHair); setPasteBack(s.pasteBack); setMargin(s.margin); setTarget(s.target); setEditMode(s.editMode); setEditTarget(s.editTarget);
     setBiggestOnly(s.biggestOnly); setKeepOutline(s.keepOutline); setPost(s.post); setDetailOn(s.detailOn); setDetail(s.detail); setToneOn(s.toneOn);
     setTone(s.tone); setTonePreset(s.tonePreset); setFaceStyle(s.faceStyle); setChunkSeconds(s.chunkSeconds); setSeed(s.seed);
-    setClipSeconds(s.clipSeconds); setMotion(s.motion); setSteps(s.steps); setModel(s.model); setLoras(s.loras);
+    setClipSeconds(s.clipSeconds); setMotion(s.motion); setSteps(s.steps); setModel(s.baseModel); setLoras(s.loras);
     try { setWelcome(localStorage.getItem(WELCOME_KEY) !== "1"); } catch { setWelcome(true); }
     setDescriber(s.describer);
     setUseLoras(s.useLoras); setTextEncoder(s.textEncoder); setVideoVae(s.videoVae); setAudioVae(s.audioVae); setAcceleration(s.acceleration);
@@ -352,7 +356,7 @@ export function Openjutsu() {
     setHistory((list) => list.map((p) => p.id !== job.id || (p.status && job.status === "expired") ? p : { ...p, status: job.status, result: job.video?.name }));
   }, [job?.id, job?.status]);
 
-  useEffect(() => setSetup(null), [mode, post, montage, maxQuality, resolution, motion, hatFix, noLipSync, closeUp, longHair, pasteBack, model, loras, useLoras, describer, textEncoder, videoVae, audioVae, acceleration, detailOn, toneOn, faceStyle, editMode, characters.length, characters.map((c) => c.views.length).join(), !!look]);
+  useEffect(() => setSetup(null), [mode, post, montage, maxQuality, resolution, motion, hatFix, noLipSync, closeUp, longHair, pasteBack, activeModel, loras, useLoras, describer, textEncoder, videoVae, audioVae, acceleration, detailOn, toneOn, faceStyle, editMode, characters.length, characters.map((c) => c.views.length).join(), !!look]);
 
   async function refreshModels() {
     setModelsLoading(true);
@@ -362,7 +366,6 @@ export function Openjutsu() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Could not read models from ComfyUI.");
       setFiles(result);
-      setModel((current) => installedModel(current, result.models ?? []));
     } catch (error) {
       setModelsError(error instanceof Error ? error.message : "Could not read models from ComfyUI.");
     } finally {
@@ -675,7 +678,7 @@ export function Openjutsu() {
     if (kind !== "mask" && kind !== "color" && kind !== "people" && kind !== "fit") {
       form.set("motion", String(motion));
       form.set("steps", String(steps));
-      form.set("model", model);
+      form.set("model", activeModel);
       form.set("text_encoder", textEncoder);
       form.set("video_vae", videoVae);
       form.set("audio_vae", audioVae);
@@ -688,7 +691,7 @@ export function Openjutsu() {
     }
     if (kind !== "mask" && kind !== "color" && kind !== "fit") form.set("describer", describer);
     const shared = { resolution, motion, hatFix, noLipSync, margin, seed, clipSeconds };
-    const selectedModel = { model, loras: enabledLoras, steps, describer, textEncoder, videoVae, audioVae, acceleration: selectedAcceleration };
+    const selectedModel = { model: activeModel, loras: enabledLoras, steps, describer, textEncoder, videoVae, audioVae, acceleration: selectedAcceleration };
     let selection: SetupRequest;
     if (kind === "simple") selection = { kind, settings: { ...shared, role: character?.role ?? "", target: String(form.get("target")) }, model: selectedModel, identity };
     else if (kind === "advanced" || kind === "advanced_maxq") selection = { kind, settings: { ...shared, roles: shown.map((c) => c.role) }, pictures: shown.length, model: selectedModel, identity };
@@ -1208,7 +1211,7 @@ export function Openjutsu() {
               </div>
               <div className="setting">
                 <span>Base model <small>The H3 diffusion model in ComfyUI&apos;s models/diffusion_models.</small></span>
-                <FilePicker label="Base model" value={model} options={files.models} onChange={setModel} />
+                <FilePicker label="Base model" value={activeModel} options={files.models} onChange={setModel} />
               </div>
               <div className="setting">
                 <span>Visual describer <small>Reads pictures and video frames to write prompts. Use a vision-language model in models/text_encoders.</small></span>
