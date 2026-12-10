@@ -1092,7 +1092,10 @@ export function Openjutsu() {
           ) : (
           <section className="panel settings">
             <h2><span>3</span> Settings</h2>
-            {mode !== "post" && <div className="setting">
+            {mode === "head" && <div className="setting">
+              <span>Resolution <small>480p. The Head Swap LoRA only swaps at low resolution; at 736p and above it returns the original person.</small></span>
+            </div>}
+            {mode !== "post" && mode !== "head" && <div className="setting">
               <span>Resolution <small>{typeof resolution === "object" ? "Width × height. The video is scaled and centre-cropped to this shape." : `${canvas ? `${canvas[0]} × ${canvas[1]} for this video` : "Short edge of the video"}. The shape follows the source.`}</small></span>
               <div className="segmented">
                 {RESOLUTIONS.map((r) => (

@@ -1,16 +1,17 @@
 // Total head swap: only the head and hair of the main person change; body, clothes, hands, background and sound stay.
 //
-// Built from workflows/object.api.json (Object swap's masked H3 edit), changed by title:
-// - SAM 3.1 tracks "head" (one object, the biggest head in each clip) with headroom for taller hair; with Long hair on, a
-//   second "hair" track, kept only near that head, joins it, so the old hair that falls on the shoulders is replaced too.
-//   SAM merges overlapping detections of one prompt, so "head, hair" in one prompt would lose the hair inside the head.
-// - The whole frame-aligned source clip goes in as MiniMaxH3AddGuide at frame 0, which is how the Head Swap LoRA
-//   (minimax_h3_head_swap_v1.0_r32, trigger "head_swap:") reads the original head's pose, expressions and mouth.
-//   It goes after "Apply Clip Context": the context loop drops guides that start in the carried-over frames of clips 2+.
-// - The masked edit latent keeps every pixel outside the head; with Paste back on, the original pixels are composited
-//   over the decoded frames outside a feathered head mask, so they are the source itself, not a VAE round trip.
-// - No grey mannequin and no native reference video: the LoRA must see the source only through the guide, and Qwen would
-//   otherwise read <Video 1> as the grey clip. The prompt is the LoRA's own template with the reference face described.
+// Built from workflows/object.api.json (Object swap), changed by title, following the Head Swap LoRA's own guide:
+// - The LoRA (minimax_h3_head_swap_v1.0_r32, trigger "head_swap:") regenerates the WHOLE frame, reading the original
+//   body, pose, expressions and mouth from the frame-aligned source clip given as a MiniMaxH3AddGuide. So the edit
+//   latent's mask is the whole frame. A head-only masked edit (the first version) let the guide pull the masked
+//   head back to the original person, and could not grow hair past the original hair's outline.
+// - Every clip gets the guide, starting after the frames it carries over from the clip before, so later clips stay
+//   aligned with the source body; anchored at frame 0 it would overwrite that already-swapped prefix.
+// - Paste back puts the original pixels back outside the union of the OLD head (SAM on the source, with headroom and,
+//   with Long hair, the old hair) and the NEW head and hair (SAM on the generated clip, near the old head). Body,
+//   clothes, hands and background are then the source itself, while new hair of any length is kept.
+// - No grey mannequin and no native reference video: the LoRA must see the source only through the guide. The prompt
+//   is the LoRA's own template with the reference face described.
 import { nodeByTitle } from "./advanced.ts";
 import { addIdentity, type Identity } from "./identity.ts";
 import { setResolution, suffixRunName, type ApiGraph, type Resolution } from "./simple.ts";
@@ -34,6 +35,11 @@ export type HeadSettings = {
 };
 
 export const DEFAULT_HEAD_TARGET = "head";
+
+// The Head Swap LoRA swaps at low resolution only: its author runs it at ~512 px on the long edge. Tested on a selfie
+// video with the same reference: at 736p (1312x736) the output was the original person, at 480p (864x480) the new
+// head and hair. So head swap always generates at 480p, whatever resolution is chosen.
+export const HEAD_RESOLUTION = "480p" as const;
 
 // The Head Swap LoRA author's describer prompt, so "Facial details of <Subject 1>" reads as it did in their workflow.
 const FACE_DETAILS = "Describe this face in a short comma-separated attribute list, in exactly this style: \"Male, oval face shape, average-sized head "
@@ -98,6 +104,10 @@ export function pruneHead(source: ApiGraph, settings: HeadSettings, identity: Id
     grow.mask = ["head_and_hair", 0];
   }
 
+  // The whole frame is regenerated, as the LoRA was trained (the head mask is kept for paste back and Check mask).
+  graph.head_full_frame = { class_type: "SolidMask", inputs: { value: 1, width: 64, height: 64 }, _meta: { title: "Whole frame (the LoRA regenerates it all)" } };
+  graph[id("Edit latent (source + mask + audio)")].inputs.mask = ["head_full_frame", 0];
+
   // More photos of the head and a close-up of it: extra references, described in the template.
   const { loads, lines } = addIdentity(graph, {
     reference: id("Reference Conditioning"), pictures: [[id(HEAD_PICTURE), 0]], identity, kind: "head", key, patchPrompt: false,
@@ -112,31 +122,42 @@ export function pruneHead(source: ApiGraph, settings: HeadSettings, identity: Id
   ref.prompt = ["head_prompt", 0];
   graph[id("Clip prompt (what H3 gets)")].inputs.source = ["head_prompt", 0];
 
-  // The source clip as a frame-aligned guide, so the new head follows the original's turns, expressions and mouth.
-  // It goes in before Apply Clip Context, as the Context Loop expects guides: the first clip keeps it, and on every
-  // later clip the loop drops it because it starts inside the frames carried over from the clip before. Tested: kept
-  // on later clips (at frame 0, or after the carried-over frames), it pulled them back to the original person
-  // (ArcFace vs the new head fell from 0.47 in clip 1 to 0.02 in clip 2). Later clips follow the swapped frames they
-  // inherit, the reference pictures and the soundtrack instead.
+  // The source clip as a frame-aligned guide on every clip, from the first frame this clip generates (Apply Clip
+  // Context output 1: 0 on the first clip, the carried-over frames after it).
   const context = id("Apply Clip Context");
-  const contextInputs = graph[context].inputs;
+  graph.head_guide_frames = { class_type: "ImageFromBatch", inputs: {
+    image: [id("Source clip (frames + audio)"), 0], batch_index: [context, 1], length: 4096,
+  }, _meta: { title: "Source frames after the carried-over prefix" } };
   graph.head_guide = { class_type: "MiniMaxH3AddGuide", inputs: {
-    positive: contextInputs.conditioning, latent: contextInputs.latent, vae: [id("Video VAE"), 0],
-    image: [id("Source clip (frames + audio)"), 0], frame_idx: 0,
-  }, _meta: { title: "Head swap guide (source clip, first clip only)" } };
-  contextInputs.conditioning = ["head_guide", 0];
+    positive: [context, 0], latent: [context, 3], vae: [id("Video VAE"), 0], image: ["head_guide_frames", 0], frame_idx: [context, 1],
+  }, _meta: { title: "Head swap guide (this clip's source)" } };
+  graph[id("Guider")].inputs.conditioning = ["head_guide", 0];
 
   if (settings.pasteBack) {
-    const current = id("Current Clip"), decode = id("Decode Video"), trim = id("Trim Overlap");
-    graph.head_paste_feather = { class_type: "GrowMaskWithBlur", inputs: { expand: 0, incremental_expandrate: 0, tapered_corners: true, flip_input: false, blur_radius: 6, lerp_alpha: 1, decay_factor: 1, fill_holes: false, mask: [id("Grow mask"), 0] }, _meta: { title: "Feathered head mask" } };
-    graph.head_paste_mask = { class_type: "ResizeMask", inputs: { mask: ["head_paste_feather", 0], width: [current, 8], height: [current, 9], keep_proportions: false, upscale_method: "bilinear", crop: "disabled" }, _meta: { title: "Head mask at the video size" } };
+    const current = id("Current Clip"), decode = id("Decode Video"), trim = id("Trim Overlap"), sam = id("SAM 3.1");
+    const size = { width: [current, 8], height: [current, 9], keep_proportions: false, upscale_method: "bilinear", crop: "disabled" };
+    const blur = (expand: number, radius: number, mask: [string, number]) => ({ class_type: "GrowMaskWithBlur", inputs: { expand, incremental_expandrate: 0, tapered_corners: true, flip_input: false, blur_radius: radius, lerp_alpha: 1, decay_factor: 1, fill_holes: true, mask } });
+    // The old head (and hair) at the video size.
+    graph.head_old = { class_type: "ResizeMask", inputs: { mask: [id("Grow mask"), 0], ...size }, _meta: { title: "Old head at the video size" } };
+    // The new head and hair, found by SAM in the generated clip, only near the old head (never another person).
+    for (const [key, text] of [["head", "head"], ["hair", "hair"]] as const) {
+      graph[`head_new_${key}_text`] = { class_type: "CLIPTextEncode", inputs: { text, clip: [sam, 1] }, _meta: { title: `SAM: new ${text}` } };
+      graph[`head_new_${key}_track`] = { class_type: "SAM3_VideoTrack", inputs: { detection_threshold: 0.3, max_objects: 0, detect_interval: 1, images: [decode, 0], model: [sam, 0], conditioning: [`head_new_${key}_text`, 0] }, _meta: { title: `SAM 3.1 track the new ${text}` } };
+      graph[`head_new_${key}_mask`] = { class_type: "SAM3_TrackToMask", inputs: { object_indices: "", track_data: [`head_new_${key}_track`, 0] }, _meta: { title: `New ${text}` } };
+      graph[`head_new_${key}`] = { class_type: "ResizeMask", inputs: { mask: [`head_new_${key}_mask`, 0], ...size }, _meta: { title: `New ${text} at the video size` } };
+    }
+    graph.head_new_both = { class_type: "MaskComposite", inputs: { x: 0, y: 0, operation: "add", destination: ["head_new_head", 0], source: ["head_new_hair", 0] }, _meta: { title: "New head + hair" } };
+    graph.head_near = { ...blur(240, 0, ["head_old", 0]), _meta: { title: "Around the old head (+240 px)" } };
+    graph.head_new_near = { class_type: "MaskComposite", inputs: { x: 0, y: 0, operation: "multiply", destination: ["head_new_both", 0], source: ["head_near", 0] }, _meta: { title: "New head + hair near the old head" } };
+    graph.head_union = { class_type: "MaskComposite", inputs: { x: 0, y: 0, operation: "add", destination: ["head_old", 0], source: ["head_new_near", 0] }, _meta: { title: "Old and new head + hair" } };
+    graph.head_paste_mask = { ...blur(12, 8, ["head_union", 0]), _meta: { title: "Feathered paste mask" } };
     graph.head_paste = { class_type: "ImageCompositeMasked", inputs: { destination: [id("Source clip (frames + audio)"), 0], source: [decode, 0], x: 0, y: 0, resize_source: false, mask: ["head_paste_mask", 0] }, _meta: { title: "New head over the original frames" } };
     graph[trim].inputs.images = ["head_paste", 0];
   }
 
   const plan = graph[id("Object Swap Plan (what to change)")].inputs;
   Object.assign(plan, { mode: "change", target: "head", change_to: "head swap", keep_outline: false, seed: settings.seed, clip_seconds: settings.clipSeconds });
-  setResolution(graph, id("Object Swap Plan (what to change)"), id(HEAD_VIDEO), settings.resolution);
+  setResolution(graph, id("Object Swap Plan (what to change)"), id(HEAD_VIDEO), HEAD_RESOLUTION);
   // The plan's run name knows neither this prompt nor these masks.
   suffixRunName(graph, "head_run_name", `_head_${settings.margin}${settings.longHair ? "_hair" : ""}${settings.pasteBack ? "_paste" : ""}`, "Run name for head swap");
   for (const [nodeId, node] of Object.entries(graph)) {

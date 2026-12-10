@@ -19,21 +19,28 @@ function assertLinked(graph: ApiGraph) {
 
 const refImages = (graph: ApiGraph, ref: string) => Object.keys(graph[ref].inputs).filter((k) => k.startsWith("ref_images.")).sort();
 
-test("head swap: guide after the clip context, no grey reference, head mask with hair", () => {
+test("head swap: whole frame regenerated, source guide on every clip, no grey reference", () => {
   const { graph, views } = pruneHead(load("object"), settings, { extras: [0], closeUp: false });
   assertLinked(graph);
   assert.deepEqual(views, []);
   const id = (t: string) => nodeByTitle(graph, t);
+  // As the LoRA was trained: the whole frame is generated, the source only guides it.
+  assert.equal(graph.head_full_frame.class_type, "SolidMask");
+  assert.equal(graph.head_full_frame.inputs.value, 1);
+  assert.deepEqual(graph[id("Edit latent (source + mask + audio)")].inputs.mask, ["head_full_frame", 0]);
   const guide = graph.head_guide;
   assert.equal(guide.class_type, "MiniMaxH3AddGuide");
-  // Before Apply Clip Context, at frame 0: the Context Loop keeps it on clip 1 and drops it on later clips, whose
-  // first frames are carried over from the clip before (kept there, it pulled clip 2 back to the original person).
-  assert.deepEqual(guide.inputs.positive, [id("Reference Conditioning"), 0]);
-  assert.deepEqual(guide.inputs.latent, [id("Masked target"), 0]);
-  assert.deepEqual(guide.inputs.image, [id("Source clip (frames + audio)"), 0]);
-  assert.equal(guide.inputs.frame_idx, 0);
-  assert.deepEqual(graph[id("Apply Clip Context")].inputs.conditioning, ["head_guide", 0]);
-  assert.deepEqual(graph[id("Guider")].inputs.conditioning, [id("Apply Clip Context"), 0]);
+  // On every clip, from the first frame the clip generates: later clips start with frames carried over.
+  assert.deepEqual(guide.inputs.positive, [id("Apply Clip Context"), 0]);
+  assert.deepEqual(guide.inputs.frame_idx, [id("Apply Clip Context"), 1]);
+  assert.deepEqual(guide.inputs.image, ["head_guide_frames", 0]);
+  assert.deepEqual(graph.head_guide_frames.inputs.image, [id("Source clip (frames + audio)"), 0]);
+  assert.deepEqual(graph.head_guide_frames.inputs.batch_index, [id("Apply Clip Context"), 1]);
+  assert.deepEqual(graph[id("Guider")].inputs.conditioning, ["head_guide", 0]);
+  // Paste back keeps the old AND the new head and hair (tracked in the generated clip), so longer hair survives.
+  assert.deepEqual(graph.head_new_hair_track.inputs.images, [id("Decode Video"), 0]);
+  assert.deepEqual(graph.head_union.inputs.destination, ["head_old", 0]);
+  assert.deepEqual(graph.head_paste.inputs.mask, ["head_paste_mask", 0]);
   const ref = graph[id("Reference Conditioning")].inputs;
   assert.equal(ref["ref_videos.ref_video_0"], undefined);
   assert.equal(ref["ref_video_audios.ref_video_audio_0"], undefined);
@@ -45,6 +52,8 @@ test("head swap: guide after the clip context, no grey reference, head mask with
   assert.match(String(graph.head_prompt_a.inputs.string_a), /^head_swap:\n\nsubject_definitions:/);
   assert.deepEqual(graph[id("Trim Overlap")].inputs.images, ["head_paste", 0]);
   assert.ok(String(graph.head_run_name.inputs.string_b).includes("_head_normal_hair_paste"));
+  // 736p asked: the LoRA only swaps at low resolution, so the plan runs at 480p.
+  assert.equal(graph[id("Object Swap Plan (what to change)")].inputs.resolution, "480p");
 });
 
 test("head swap without long hair or paste back keeps the plain mask and decode", () => {
