@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { clipCount, clipStarts } from "../lib/clips.ts";
 import { nodeDescriber } from "../lib/progress.ts";
-import { MASK_NODES, NODES, canvasSize, isLink, pruneMask, pruneSimple, setSection, type ApiGraph, type SimpleSettings } from "../lib/simple.ts";
+import { MASK_NODES, NODES, canvasSize, isHeadTarget, isLink, pruneMask, pruneSimple, setSection, type ApiGraph, type SimpleSettings } from "../lib/simple.ts";
 
 const isLinkTo = (g: ApiGraph, value: unknown, type: string) => Array.isArray(value) && g[value[0] as string]?.class_type === type;
 const load = (name: string): ApiGraph => JSON.parse(readFileSync(new URL(`../workflows/${name}.api.json`, import.meta.url), "utf8"));
@@ -138,4 +138,25 @@ test("clips match clip_plan for a video without cuts: each is the longest that f
   // the last clip repeats only five frames: the clip before it had just 17 new frames
   assert.deepEqual(clipStarts(107 / 24, 3), [0, 17, 68]);
   assert.deepEqual(clipStarts(16, 6), [0, 102, 204, 306]);
+});
+
+test("simple: a head target regenerates the whole person and keeps only the new head and hair", () => {
+  for (const t of ["head", "Face", "long hair", "cabeça", "rosto", "cabelo"]) assert.ok(isHeadTarget(t), t);
+  for (const t of ["person", "cat", "black and white cat", "jacket", "headphones"]) assert.ok(!isHeadTarget(t), t);
+  const graph = pruneSimple(load("simple"), { ...settings(false), target: "head" });
+  const id = (title: string) => Object.keys(graph).find((k) => graph[k]._meta?.title === title)!;
+  // Generation: the whole person, so new hair has room past the old haircut.
+  assert.equal(graph[NODES.target].inputs.text, "person");
+  // Output: the source with only the old and new head + hair from the generated clip.
+  assert.deepEqual(graph[id("Trim Overlap")].inputs.images, ["keep_paste", 0]);
+  assert.deepEqual(graph.keep_paste.inputs.destination, [id("Source clip (frames + audio)"), 0]);
+  assert.deepEqual(graph.keep_paste.inputs.source, [id("Decode Video"), 0]);
+  assert.equal(graph.keep_old_head_text.inputs.text, "head");
+  assert.deepEqual(graph.keep_new_hair_track.inputs.images, [id("Decode Video"), 0]);
+  assert.deepEqual(graph.keep_union.inputs.destination, ["keep_old", 0]);
+  for (const [k, node] of Object.entries(graph)) for (const [name, v] of Object.entries(node.inputs)) if (isLink(v)) assert.ok(graph[v[0]], `${k}.${name}`);
+  // Other targets are replaced whole, as before.
+  const cat = pruneSimple(load("simple"), settings(false));
+  assert.equal(cat[NODES.target].inputs.text, "cat");
+  assert.ok(!cat.keep_paste);
 });

@@ -170,7 +170,14 @@ export function suffixRunName(graph: ApiGraph, id: string, suffix: string, title
 }
 
 export function pruneSimple(source: ApiGraph, settings: SimpleSettings): ApiGraph {
-  const graph = maskSettings(source, settings.hatFix, settings.margin, settings.target, NODES);
+  // A head, face or hair target: the whole person is generated, so new hair has room to grow past the old haircut,
+  // then only the head and hair go back onto the source (keepBody), so the clothes stay.
+  const headOnly = isHeadTarget(settings.target);
+  const graph = maskSettings(source, settings.hatFix, settings.margin, headOnly ? DEFAULT_TARGET : settings.target, NODES);
+  if (headOnly) {
+    keepBody(graph, settings.target);
+    suffixRunName(graph, "keep_body_run_name", "_headonly", "Run name for a head-only swap");
+  }
   if (!settings.noLipSync) dropNoLipSync(graph);
   setMotionSize(graph, settings.motion);
   const plan = graph[NODES.plan].inputs;
@@ -183,4 +190,49 @@ export function pruneSimple(source: ApiGraph, settings: SimpleSettings): ApiGrap
 
 export function pruneMask(source: ApiGraph, hatFix: boolean, margin: Margin, target: string): ApiGraph {
   return maskSettings(source, hatFix, margin, target, MASK_NODES);
+}
+
+// Keep the original body: only the main person's head and hair come from the generated clip, everything else
+// (clothes, body, hands, other people, background) is the source's own pixels. Without it, Simple regenerates the
+// whole person and dresses them in the picture's clothes.
+// The pasted area is the union of the OLD head and hair (SAM on the source, inside the main person) and the NEW head
+// and hair (SAM on the generated clip, near the old head), so a short haircut can become long hair over the clothes.
+export const KEEP_BODY_NEAR = 240;
+// What counts as a head target, in English or Portuguese.
+export function isHeadTarget(target: string) {
+  return /\b(heads?|faces?|hair|hairstyle|haircut|cabe[cç]as?|rostos?|cabelos?)\b/i.test(target);
+} // px at the video size: how far from the old head new hair is looked for
+export function keepBody(graph: ApiGraph, oldTarget = "head") {
+  const id = (title: string) => {
+    const k = Object.keys(graph).find((n) => graph[n]._meta?.title === title);
+    if (!k) throw new Error(`Workflow has no "${title}" node.`);
+    return k;
+  };
+  const current = id("Current Clip"), sam = id("SAM 3.1"), frames = id("SAM frames for this clip"), decode = id("Decode Video");
+  const person = id("Main person, no headroom (for the mannequin)");
+  const size = { width: [current, 8], height: [current, 9], keep_proportions: false, upscale_method: "bilinear", crop: "disabled" };
+  const grow = (expand: number, blur: number, mask: [string, number]) => ({ class_type: "GrowMaskWithBlur", inputs: { expand, incremental_expandrate: 0, tapered_corners: true, flip_input: false, blur_radius: blur, lerp_alpha: 1, decay_factor: 1, fill_holes: true, mask } });
+  const add = (a: [string, number], b: [string, number], operation = "add") => ({ class_type: "MaskComposite", inputs: { x: 0, y: 0, operation, destination: a, source: b } });
+  const track = (key: string, text: string, images: [string, number], title: string) => {
+    graph[`${key}_text`] = { class_type: "CLIPTextEncode", inputs: { text, clip: [sam, 1] }, _meta: { title: `SAM: ${text}` } };
+    graph[`${key}_track`] = { class_type: "SAM3_VideoTrack", inputs: { detection_threshold: 0.3, max_objects: 0, detect_interval: 1, images, model: [sam, 0], conditioning: [`${key}_text`, 0] }, _meta: { title: `SAM 3.1 track ${title}` } };
+    graph[`${key}_all`] = { class_type: "SAM3_TrackToMask", inputs: { object_indices: "", track_data: [`${key}_track`, 0] }, _meta: { title: `All ${title}` } };
+    graph[key] = { class_type: "ResizeMask", inputs: { mask: [`${key}_all`, 0], ...size }, _meta: { title: `${title} at the video size` } };
+  };
+  // Old head and hair: only the main person's.
+  track("keep_old_head", isHeadTarget(oldTarget) && !/hair|cabelo/i.test(oldTarget) ? oldTarget : "head", [frames, 0], "old heads");
+  track("keep_old_hair", "hair", [frames, 0], "old hair");
+  graph.keep_person = { class_type: "ResizeMask", inputs: { mask: [person, 0], ...size }, _meta: { title: "Main person at the video size" } };
+  graph.keep_old_both = { ...add(["keep_old_head", 0], ["keep_old_hair", 0]), _meta: { title: "Old heads + hair" } };
+  graph.keep_old = { ...add(["keep_old_both", 0], ["keep_person", 0], "multiply"), _meta: { title: "The main person's old head + hair" } };
+  // New head and hair, near the old head only (not the other people's).
+  track("keep_new_head", "head", [decode, 0], "new heads");
+  track("keep_new_hair", "hair", [decode, 0], "new hair");
+  graph.keep_new_both = { ...add(["keep_new_head", 0], ["keep_new_hair", 0]), _meta: { title: "New heads + hair" } };
+  graph.keep_near = { ...grow(KEEP_BODY_NEAR, 0, ["keep_old", 0]), _meta: { title: `Around the old head (+${KEEP_BODY_NEAR} px)` } };
+  graph.keep_new = { ...add(["keep_new_both", 0], ["keep_near", 0], "multiply"), _meta: { title: "The main person's new head + hair" } };
+  graph.keep_union = { ...add(["keep_old", 0], ["keep_new", 0]), _meta: { title: "Old and new head + hair" } };
+  graph.keep_mask = { ...grow(10, 6, ["keep_union", 0]), _meta: { title: "Paste mask (soft edge)" } };
+  graph.keep_paste = { class_type: "ImageCompositeMasked", inputs: { destination: [id("Source clip (frames + audio)"), 0], source: [decode, 0], x: 0, y: 0, resize_source: false, mask: ["keep_mask", 0] }, _meta: { title: "New head + hair on the original body" } };
+  graph[id("Trim Overlap")].inputs.images = ["keep_paste", 0];
 }

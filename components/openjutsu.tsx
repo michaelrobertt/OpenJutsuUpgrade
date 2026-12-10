@@ -1134,7 +1134,7 @@ export function Openjutsu() {
             )}
             {mode === "simple" && (
               <div className="setting">
-                <span>What to replace <small>What SAM tracks, in English: person, cat, dog, or a short description such as “black and white cat”. The biggest match is replaced.</small></span>
+                <span>What to replace <small>What SAM tracks, in English: person, cat, dog, or a short description such as “black and white cat”. The biggest match is replaced. head, face or hair: only the head and hair change (they can grow longer); clothes and body stay.</small></span>
                 <input className="target-input" aria-label="What to replace" placeholder={DEFAULT_TARGET} value={target} onChange={(event) => setTarget(event.target.value)} />
               </div>
             )}
